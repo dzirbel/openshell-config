@@ -17,6 +17,3 @@ and the same user's local Podman image store.
 - [scripts/recreate.sh](scripts/recreate.sh) takes a verified private backup
   before replacing a VM. Use `make restore` to resume an interrupted migration.
   Preserve the dedicated upload and checksum checks for large archives.
-- [scripts/fetch-sandbox.sh](scripts/fetch-sandbox.sh) implements the host
-  `git fetch-sandbox` alias. Fetch only committed proposals with shared history
-  into separate worktrees.

@@ -23,7 +23,7 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 #### One-time setup
 - Install OpenShell, Podman, GNU Make, Git, and OpenSSH; make sure the default `openshell` gateway is set up
 - Add `Include </absolute/path/to/openshell-config>/.openshell/ssh/*.conf` to the top of `~/.ssh/config`
-- Run `git config --global alias.fetch-sandbox '!"'"$(pwd -P)"'/scripts/fetch-sandbox.sh"'` from this directory to create a `git fetch-sandbox` alias which pulls commits into worktrees on the client repository
+- Run `git config --global alias.sandbox-checkout '!"'"$(pwd -P)"'/scripts/sandbox-checkout.sh"'` from this directory to create a `git sandbox-checkout` alias which creates a named git remote for a repository within a sandbox
 - To use OpenRouter-backed harnesses like OpenCode export `OPENROUTER_API_KEY` on the client and run `make provider-init` (once per OpenShell workspace if you are using more than just the `default`). Defaults to Kimi K3.
 
 #### Sandbox management
@@ -66,9 +66,12 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 - `make tui`: open a TUI session in the given `SANDBOX` for the given `HARNESS` at the given `WORKDIR`
 - `make serve`: start an OpenCode server at a given `PORT` (default `49374`) inside a given `SANDBOX` at a given `WORKDIR`; used with `make forward`
 - `make forward`: forward the given `PORT` (default `49374`) of a given `SANDBOX`; used with `make serve`
-- `git fetch-sandbox REF [SANDBOX_PATH [WORKTREE_PATH]]`: in a project git repository, fetches commits from `REF` (`HEAD`, branch, commit ID) into a local worktree for review
-    - `SANDBOX_PATH` defaults to `/sandbox/project/<project-dir>`; pass a different directory or set it with `git config --local sandbox.path <sandbox-project-dir>`
-    - Defaults to the SSH alias `openshell-codex-dev.default`; configure with `git config --local sandbox.host <generated-ssh-alias>`
+- `git sandbox-checkout <sandbox> [<branch> [<workdir>]]`: clone the current git repository to the given `<sandbox>`, creating a remote named `sandbox-<sandbox>` on the host associated with it
+    - pass a second `<branch>` argument to check out a particular branch; defaults to the current branch on the host
+    - pass a third `<workdir>` argument to check out at a particular location in the sandbox; defaults to `/sandbox/project/<host-project-directory>`
+    - use `git push <remote> <branch>` to push updated state to the sandbox
+    - use `git fetch --prune <remote>` to fetch the sandbox state on the host; inspect with `git log`, `git diff`, etc.
+    - pull sandbox state into a local worktree for review via e.g. `git worktree add --no-track -b <branch> ../my-project-review sandbox-<sandbox>/<branch>`
 
 ## Support
 
@@ -119,11 +122,8 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
 
 ## TODOs
 
-- Easy checkout of a git repo inside a sandbox
-- Simplify `git fetch-sandbox` setup and use/iterate on the handoff process
 - Consider migrating images to Alpine Linux
 - Consider removing Make `restore`, `list`, `policy`, `policy-check`, `attach`, `detach`
 - `make check` or similar to run tests, verify dependencies are installed, etc.
 - Combine/simplify `make serve` and `make forward`?
 - Diff of live vs. repo policies
-- Remove `git fetch-sandbox` default SSH alias
