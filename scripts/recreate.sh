@@ -71,10 +71,17 @@ remote() {
     openshell sandbox exec "$sandbox" --no-tty --no-login-shell -- "$@"
 }
 
+# The Android startup command can refresh writable JDK stores on every boot.
+# Exclude those writes while tar is reading or comparing the workspace.
+guest_lock=()
+if [[ $toolchain == android ]]; then
+    guest_lock=(/usr/bin/flock /tmp/openshell-java-trust.lock)
+fi
+
 create() {
     openshell sandbox create --name "$sandbox" --from "$image" \
         --policy "$policy" --approval-mode manual --no-auto-providers \
-        "${create_flags[@]}" "${provider_flags[@]}" --detach -- /bin/sleep infinity
+        "${provider_flags[@]}" "${create_flags[@]}"
 }
 
 read_providers() {
@@ -155,7 +162,7 @@ if [[ $action == recreate ]]; then
     openshell sandbox start "$sandbox"
     echo "Saving all of /sandbox to $backup..."
     partial=$(mktemp "$backup_dir/.sandbox.XXXXXX.tar.gz")
-    remote /bin/tar --create --gzip --file=- --directory=/sandbox . >"$partial"
+    remote "${guest_lock[@]}" /bin/tar --create --gzip --file=- --directory=/sandbox . >"$partial"
     tar -tzf "$partial" >/dev/null
     mv -- "$partial" "$backup"
     partial=
@@ -207,11 +214,17 @@ actual_hash=$(remote /usr/bin/sha256sum "$remote_archive")
 [[ ${actual_hash%% *} == "$expected_hash" ]] || {
     echo 'Uploaded archive checksum mismatch.' >&2; exit 1;
 }
-echo 'Extracting /sandbox...'
-remote /bin/tar --extract --gzip --preserve-permissions --no-same-owner \
-    --file="$remote_archive" --directory=/sandbox
-echo 'Comparing restored files against the backup...'
-remote /bin/tar --compare --gzip --file="$remote_archive" --directory=/sandbox
+# The archive path is a guest-side argument.
+# shellcheck disable=SC2016
+remote "${guest_lock[@]}" /bin/bash -ec '
+    echo "Extracting /sandbox..."
+    /bin/tar --extract --gzip --preserve-permissions --no-same-owner --file="$1" --directory=/sandbox
+    echo "Comparing restored files against the backup..."
+    /bin/tar --compare --gzip --file="$1" --directory=/sandbox
+' restore "$remote_archive"
+if [[ $toolchain == android ]]; then
+    remote /bin/bash -s <"$(dirname -- "${BASH_SOURCE[0]}")/../images/openshell-java-trust"
+fi
 remote /bin/rm -rf -- "$remote_stage"
 remote_stage=
 

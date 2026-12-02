@@ -127,3 +127,4 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
 - `make check` or similar to run tests, verify dependencies are installed, etc.
 - Combine/simplify `make serve` and `make forward`?
 - Diff of live vs. repo policies
+- Saving /sandbox is VERY slow (minutes)

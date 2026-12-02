@@ -41,11 +41,13 @@ FROM plain AS android
 ARG ANDROID_JDK_MAJOR
 ARG ANDROID_JAVA_HOME
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends "openjdk-${ANDROID_JDK_MAJOR}-jdk-headless" unzip \
+    && apt-get install -y --no-install-recommends "openjdk-${ANDROID_JDK_MAJOR}-jdk-headless" openssl unzip \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=android-sdk /opt/android-sdk /opt/android-sdk
+COPY --chmod=755 openshell-java-trust /usr/local/bin/openshell-java-trust
 RUN ln -s /opt/android-sdk/platform-tools/adb /usr/local/bin/adb \
     && ln -s /opt/android-sdk/platform-tools/fastboot /usr/local/bin/fastboot \
+    && ln -s /tmp/openshell-java-trust/cacerts "${ANDROID_JAVA_HOME}/lib/security/jssecacerts" \
     && install -d -m 700 -o 1000 -g 1000 /sandbox/.android
 ENV JAVA_HOME=${ANDROID_JAVA_HOME} \
     ANDROID_HOME=/opt/android-sdk \
@@ -83,6 +85,8 @@ mkdir -p /opt/codex/bin
 cat > /opt/codex/bin/launch <<'LAUNCHER'
 #!/bin/sh
 export CODEX_HOME=/sandbox/.codex
+# SQLite migrations need a temporary directory writable under the VM policy.
+export SQLITE_TMPDIR=/tmp
 exec /opt/codex/bin/codex "$@"
 LAUNCHER
 chmod 755 /opt/codex/bin/launch
@@ -104,7 +108,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ARG CLAUDE_URL
 ARG CLAUDE_SHA256
-# Anthropic's native Linux x86_64 release and manifest checksum.
+# Pin the compressed archive. Anthropic's manifest hashes the extracted binary.
 RUN curl -fSL --retry 3 \
       "${CLAUDE_URL}" \
       -o /tmp/claude.zst \

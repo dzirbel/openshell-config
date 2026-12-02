@@ -45,6 +45,10 @@ if [[ $$TOOLCHAIN == android ]]; then
     # Include explicit values for runtimes that do not inherit all image env.
     create_flags+=(--env "JAVA_HOME=$(ANDROID_JAVA_HOME)" \
         --env ANDROID_HOME=/opt/android-sdk --env ANDROID_USER_HOME=/sandbox/.android)
+    # Older images can still be used to recover an interrupted migration.
+    create_flags+=(--detach -- /bin/bash -ec 'if [[ -x /usr/local/bin/openshell-java-trust ]]; then /usr/local/bin/openshell-java-trust; fi; exec /bin/sleep infinity')
+else
+    create_flags+=(--detach -- /bin/sleep infinity)
 fi
 endef
 
@@ -103,14 +107,18 @@ build:
 create.options := HARNESS TOOLCHAIN SANDBOX:new IMAGE PROVIDER@opencode
 create:
 	@$(options)
-	$(create_flags)
+	provider_flags=()
 	if [[ $$HARNESS == opencode && -n $$PROVIDER ]]; then
-	    create_flags+=(--provider "$$PROVIDER")
+	    provider_flags+=(--provider "$$PROVIDER")
 	fi
+	$(create_flags)
 	$(prepare_policy)
 	"$(ROOT)/scripts/ssh-config.sh" check "$$SANDBOX"
 	openshell sandbox create --name "$$SANDBOX" --from "$$IMAGE" --policy "$$policy" \
-		--approval-mode manual --no-auto-providers "$${create_flags[@]}" --detach -- /bin/sleep infinity
+		--approval-mode manual --no-auto-providers "$${provider_flags[@]}" "$${create_flags[@]}"
+	if [[ $$TOOLCHAIN == android ]]; then
+	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /bin/bash -s <"$(ROOT)/images/openshell-java-trust"
+	fi
 	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf"
 
 ssh-config.options := SANDBOX

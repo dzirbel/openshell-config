@@ -7,6 +7,22 @@
       - {host: plugins-artifacts.gradle.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: plugins.gradle.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: services.gradle.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
+      # The Gradle wrapper follows GitHub redirects for distribution ZIPs.
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: GET, path: /gradle/gradle-distributions/releases/download/*/gradle-*.zip}
+          - allow: {method: HEAD, path: /gradle/gradle-distributions/releases/download/*/gradle-*.zip}
+      - host: release-assets.githubusercontent.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          # 696192900 is the gradle/gradle-distributions repository ID.
+          - allow: {method: GET, path: /github-production-release-asset/696192900/*}
+          - allow: {method: HEAD, path: /github-production-release-asset/696192900/*}
       - {host: repo.maven.apache.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: dl.google.com, port: 443, protocol: rest, enforcement: enforce, access: read-only}
       - {host: download.eclipse.org, port: 443, protocol: rest, enforcement: enforce, access: read-only}

@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+ca=/run/openshell-supervisor-ca/material/ca.crt
+alias=openshell-supervisor
+runtime_dir=/tmp/openshell-java-trust
+runtime_store=$runtime_dir/cacerts
+keytool=$(readlink -e /usr/bin/keytool)
+system_security=${keytool%/bin/keytool}/lib/security
+run_keytool=(env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS -u _JAVA_OPTIONS "$keytool")
+
+# Share this lock with workspace restoration so its archive comparison sees
+# the original files, even when the startup command runs concurrently.
+exec 9>/tmp/openshell-java-trust.lock
+flock 9
+mkdir -p -- "$runtime_dir"
+[[ ! -L $runtime_dir && -O $runtime_dir ]]
+chmod 700 -- "$runtime_dir"
+
+temporary=
+certificate=$(mktemp "$runtime_dir/ca.XXXXXX")
+trap 'rm -f -- "$certificate"; [[ -z $temporary ]] || rm -f -- "$temporary"' EXIT
+openssl x509 -in "$ca" -outform DER -out "$certificate"
+
+refresh_store() {
+    local source=$1 target=$2
+    if [[ -f $target ]] &&
+        "${run_keytool[@]}" -exportcert -alias "$alias" -keystore "$target" -storepass changeit 2>/dev/null |
+        cmp -s - "$certificate"; then
+        return
+    fi
+
+    printf 'Refreshing the OpenShell CA in %s\n' "$target"
+    temporary=$(mktemp "${target}.XXXXXX")
+    cp -- "$source" "$temporary"
+    if "${run_keytool[@]}" -exportcert -alias "$alias" -keystore "$temporary" -storepass changeit >/dev/null 2>&1; then
+        "${run_keytool[@]}" -delete -alias "$alias" -keystore "$temporary" -storepass changeit
+    fi
+    "${run_keytool[@]}" -importcert -noprompt -alias "$alias" -file "$certificate" \
+        -keystore "$temporary" -storepass changeit
+    "${run_keytool[@]}" -exportcert -alias "$alias" -keystore "$temporary" -storepass changeit |
+        cmp -s - "$certificate"
+    chmod --reference="$source" "$temporary"
+    mv -fT -- "$temporary" "$target"
+    temporary=
+}
+
+# JSSE looks for jssecacerts before cacerts. The image links the former to
+# the runtime store, leaving the packaged CA roots and Java binaries intact.
+if [[ -L $system_security/jssecacerts && $(readlink -- "$system_security/jssecacerts") == "$runtime_store" ]]; then
+    refresh_store "$system_security/cacerts" "$runtime_store"
+else
+    echo 'The image JDK needs a rebuilt Android image to use the OpenShell CA automatically.' >&2
+fi
+
+# Gradle can launch the restored toolchains directly, including in workers
+# that strip JAVA_TOOL_OPTIONS. Refresh the store each JDK actually loads.
+for jdk in /sandbox/.local/jdks/*; do
+    [[ -x $jdk/bin/java ]] || continue
+    store=$jdk/lib/security/jssecacerts
+    [[ -f $store ]] || store=$jdk/lib/security/cacerts
+    store=$(readlink -e -- "$store")
+    case $store in
+        /sandbox/.local/jdks/*) refresh_store "$store" "$store" ;;
+        "$runtime_store") ;;
+        *)
+            printf 'Cannot refresh the Java trust store for %s at %s\n' "$jdk" "$store" >&2
+            exit 1
+            ;;
+    esac
+done
