@@ -8,5 +8,10 @@
     "caption": "Rebase onto local master and push",
     "command": "git",
     "args": { "argv": ["sandbox-rebase", "$ref", "master"] }
+  },
+  {
+    "caption": "Force push $branch from local branch",
+    "command": "git",
+    "args": { "argv": ["-c","alias.force-branch=!python3 -c 'import subprocess, sys; remote, _, branch = sys.argv[1].removeprefix(\"refs/remotes/\").partition(\"/\"); (remote.startswith(\"sandbox-\") and branch) or sys.exit(\"Select a sandbox branch.\"); sys.exit(subprocess.call([\"git\", \"push\", \"--no-follow-tags\", \"--recurse-submodules=no\", remote, f\"+refs/heads/{branch}:refs/heads/{branch}\"]))'","force-branch","$ref"] }
   }
 ]
