@@ -49,7 +49,9 @@ RUN ln -s /opt/android-sdk/platform-tools/adb /usr/local/bin/adb \
     && ln -s /opt/android-sdk/platform-tools/fastboot /usr/local/bin/fastboot \
     && ln -s /tmp/openshell-java-trust/cacerts "${ANDROID_JAVA_HOME}/lib/security/jssecacerts" \
     && install -d -m 700 -o 1000 -g 1000 /sandbox/.android
+ARG ANDROID_JAVA_TOOL_OPTIONS
 ENV JAVA_HOME=${ANDROID_JAVA_HOME} \
+    JAVA_TOOL_OPTIONS=${ANDROID_JAVA_TOOL_OPTIONS} \
     ANDROID_HOME=/opt/android-sdk \
     ANDROID_USER_HOME=/sandbox/.android
 

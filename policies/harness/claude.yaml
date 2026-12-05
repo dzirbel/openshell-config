@@ -7,3 +7,26 @@
       - {host: api.anthropic.com, port: 443, protocol: rest, enforcement: enforce, access: read-write}
       - {host: claude.ai, port: 443, protocol: rest, enforcement: enforce, access: read-write}
       - {host: platform.claude.com, port: 443, protocol: rest, enforcement: enforce, access: read-write}
+
+  claude_downloads:
+    # Claude Desktop uses versioned executables under /sandbox/.claude.
+    # OpenShell also permits HEAD for matching GET rules unless explicitly denied.
+    binaries:
+      - path: /**
+    endpoints:
+      - host: downloads.claude.ai
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: GET, path: /**}
+        deny_rules:
+          - {method: HEAD, path: /**}
+      - host: ai.anthropic.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: GET, path: /**}
+        deny_rules:
+          - {method: HEAD, path: /**}

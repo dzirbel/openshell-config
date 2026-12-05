@@ -230,7 +230,7 @@ remote_stage=
 
 # Publish the connection only after successful restoration and comparison.
 ssh_temporary=$(mktemp "${ssh_config}.XXXXXX")
-openshell sandbox ssh-config "$sandbox" >"$ssh_temporary"
+"$(dirname -- "${BASH_SOURCE[0]}")/ssh-config.sh" render "$sandbox" "$harness" >"$ssh_temporary"
 mv -- "$ssh_temporary" "$ssh_config"
 ssh_temporary=
 rm -f -- "$ssh_before" "$pending" "$plan"

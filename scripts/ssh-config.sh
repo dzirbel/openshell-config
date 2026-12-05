@@ -8,6 +8,37 @@ sandbox=${2:?Missing sandbox name}
     printf 'Invalid sandbox name: %s\n' "$sandbox" >&2
     exit 2
 }
+
+render() {
+    local harness=$1 details proxy
+    if [[ -z $harness ]]; then
+        details=$(openshell sandbox get "$sandbox" --output json)
+        harness=$(jq -r '.labels.harness // empty' <<<"$details")
+    fi
+    if [[ $harness != claude ]]; then
+        openshell sandbox ssh-config "$sandbox"
+        return
+    fi
+
+    # Claude Desktop runs SSH inside Distrobox. Keep the CLI and arguments
+    # from OpenShell's config, but invoke them on the host from Distrobox.
+    read -r proxy <<'PROXY'
+/bin/sh -c 'if [ -n "${CONTAINER_ID:-}" ] && [ -x /usr/bin/distrobox-host-exec ]; then exec /usr/bin/distrobox-host-exec "$@"; fi; exec "$@"' sh
+PROXY
+    openshell sandbox ssh-config "$sandbox" | awk -v proxy="$proxy" '
+        match($0, /^[[:blank:]]*ProxyCommand[[:blank:]]+/) && $3 == "ssh-proxy" {
+            $0 = substr($0, 1, RLENGTH) proxy " " substr($0, RLENGTH + 1)
+        }
+        { print }
+    '
+}
+
+# The migration uses render under its own lock and publishes only after verification.
+if [[ $action == render ]]; then
+    render "${3:-}"
+    exit
+fi
+
 backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell/recreate/$sandbox"
 if [[ -f $backup_dir/incomplete ]]; then
     printf 'An interrupted migration exists for %s. Use make restore.\n' "$sandbox" >&2
@@ -23,7 +54,7 @@ case $action in
         trap 'rm -f -- "$temporary"' EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
-        openshell sandbox ssh-config "$sandbox" >"$temporary"
+        render "${4:-}" >"$temporary"
         alias_name=$(awk '/^Host / { print $2; exit }' "$temporary")
         [[ -n $alias_name ]] || { echo 'Missing SSH Host alias' >&2; exit 1; }
         mv -fT -- "$temporary" "$config"

@@ -8,8 +8,11 @@ SHELL := /bin/bash
 .NOTPARALLEL:
 
 STATE := $(ROOT)/.openshell
+# OpenShell 0.1.9 rejects IPv4-mapped IPv6 loopback binds used by Java.
+ANDROID_JAVA_TOOL_OPTIONS := -Djava.net.preferIPv4Stack=true
 IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE \
-    ANDROID_JDK_MAJOR ANDROID_JAVA_HOME ANDROID_API_LEVEL ANDROID_BUILD_TOOLS_VERSION \
+    ANDROID_JDK_MAJOR ANDROID_JAVA_HOME ANDROID_JAVA_TOOL_OPTIONS \
+    ANDROID_API_LEVEL ANDROID_BUILD_TOOLS_VERSION \
     ANDROID_COMMAND_LINE_TOOLS_URL ANDROID_COMMAND_LINE_TOOLS_SHA256 \
     CODEX_URL CODEX_SHA256 CLAUDE_URL CLAUDE_SHA256 ANTIGRAVITY_URL ANTIGRAVITY_SHA512 \
     OPENCODE_URL OPENCODE_SHA512 OPENCODE_MODEL
@@ -44,6 +47,7 @@ create_flags=(--label "harness=$$HARNESS" --label "toolchain=$$TOOLCHAIN")
 if [[ $$TOOLCHAIN == android ]]; then
     # Include explicit values for runtimes that do not inherit all image env.
     create_flags+=(--env "JAVA_HOME=$(ANDROID_JAVA_HOME)" \
+        --env "JAVA_TOOL_OPTIONS=$(ANDROID_JAVA_TOOL_OPTIONS)" \
         --env ANDROID_HOME=/opt/android-sdk --env ANDROID_USER_HOME=/sandbox/.android)
     # Older images can still be used to recover an interrupted migration.
     create_flags+=(--detach -- /bin/bash -ec 'if [[ -x /usr/local/bin/openshell-java-trust ]]; then /usr/local/bin/openshell-java-trust; fi; exec /bin/sleep infinity')
@@ -119,7 +123,7 @@ create:
 	if [[ $$TOOLCHAIN == android ]]; then
 	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /bin/bash -s <"$(ROOT)/images/openshell-java-trust"
 	fi
-	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf"
+	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS"
 
 ssh-config.options := SANDBOX
 ssh-config:
