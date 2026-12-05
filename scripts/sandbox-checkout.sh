@@ -89,7 +89,7 @@ guest /bin/bash -euc '
         --single-branch --branch "$3" -- "$bundle" "$1/checkout"
     git -C "$1/checkout" remote remove origin
     git -C "$1/checkout" config receive.denyCurrentBranch updateInstead
-    git -C "$1/checkout" config receive.denyNonFastForwards true
+    git -C "$1/checkout" config receive.denyNonFastForwards false
     git -C "$1/checkout" config receive.denyDeletes true
 ' bash "$stage" "${checksum%% *}" "$branch"
 

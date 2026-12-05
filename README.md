@@ -23,7 +23,12 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 #### One-time setup
 - Install OpenShell, Podman, GNU Make, Git, and OpenSSH; make sure the default `openshell` gateway is set up
 - Add `Include </absolute/path/to/openshell-config>/.openshell/ssh/*.conf` to the top of `~/.ssh/config`
-- Run `git config --global alias.sandbox-checkout '!"'"$(pwd -P)"'/scripts/sandbox-checkout.sh"'` from this directory to create a `git sandbox-checkout` alias which creates a named git remote for a repository within a sandbox
+- Create `git` aliases; running from this directory:
+    - `git config --global alias.sandbox-checkout '!"'"$(pwd -P)"'/scripts/sandbox-checkout.sh"'`: `git sandbox-checkout` creates a named git remote for a repository within a sandbox
+    - `git config --global alias.sandbox-rebase '!"'"$(pwd -P)"'/scripts/sandbox-rebase.sh"'`: `git sandbox-rebase` rebases a given remote branch on top of the local `master` and pushes it with a lease; conflicts are resolved in a temporary local worktree
+- Copy Sublime Merge configuration:
+    - `mkdir -p "$HOME/.config/sublime-merge/Packages/User"`
+    - `cp -i -- 'sublime-merge/Remote Branch.sublime-menu' "$HOME/.config/sublime-merge/Packages/User/"`
 - To use OpenRouter-backed harnesses like OpenCode export `OPENROUTER_API_KEY` on the client and run `make provider-init` (once per OpenShell workspace if you are using more than just the `default`). Defaults to Kimi K3.
 
 #### Sandbox management

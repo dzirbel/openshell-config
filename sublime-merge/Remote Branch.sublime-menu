@@ -1,0 +1,12 @@
+[
+  {
+    "caption": "Squash into current branch",
+    "command": "git",
+    "args": { "argv": ["merge", "--squash", "$ref"] }
+  },
+  {
+    "caption": "Rebase onto local master and push",
+    "command": "git",
+    "args": { "argv": ["sandbox-rebase", "$ref", "master"] }
+  }
+]
