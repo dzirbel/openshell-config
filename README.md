@@ -89,7 +89,8 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
     - OpenCode: WIP, uses a forwarded HTTP server | \[[docs](https://opencode.ai/docs/cli/web)\]
 - Toolchains:
     - `plain`: Ubuntu 24.04
-    - `android`: Ubuntu 24.04 with JDK 21 and Android SDK 36
+    - `kotlin-jvm`: Ubuntu 24.04 with JDK 21
+    - `android`: `kotlin-jvm` plus Android SDK 36
     - `plasma`: Fedora 43 with Plasma 6 and developer tools
 
 ## Architecture

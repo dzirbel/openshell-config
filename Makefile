@@ -9,9 +9,8 @@ SHELL := /bin/bash
 
 STATE := $(ROOT)/.openshell
 # OpenShell 0.1.9 rejects IPv4-mapped IPv6 loopback binds used by Java.
-ANDROID_JAVA_TOOL_OPTIONS := -Djava.net.preferIPv4Stack=true
-IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE \
-    ANDROID_JDK_MAJOR ANDROID_JAVA_HOME ANDROID_JAVA_TOOL_OPTIONS \
+JDK_TOOL_OPTIONS := -Djava.net.preferIPv4Stack=true
+IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE JDK_MAJOR JDK_HOME JDK_TOOL_OPTIONS \
     ANDROID_API_LEVEL ANDROID_BUILD_TOOLS_VERSION \
     ANDROID_COMMAND_LINE_TOOLS_URL ANDROID_COMMAND_LINE_TOOLS_SHA256 \
     CODEX_URL CODEX_SHA256 CLAUDE_URL CLAUDE_SHA256 ANTIGRAVITY_URL ANTIGRAVITY_SHA512 \
@@ -22,6 +21,7 @@ IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE \
 # Make exports command-line assignments and inherited environment variables.
 define options
 source "$(ROOT)/scripts/make-options.sh"
+source "$(ROOT)/scripts/toolchains.sh"
 resolve_options $($@.options)
 endef
 
@@ -32,10 +32,14 @@ policy="$(STATE)/policy/$$HARNESS-$$TOOLCHAIN.yaml"
     temporary=$$(mktemp "$$policy.XXXXXX")
     trap 'rm -f -- "$$temporary"' EXIT
     inputs=("$(ROOT)/policies/base.yaml")
-    for fragment in "$(ROOT)/policies/harness/$$HARNESS.yaml" "$(ROOT)/policies/toolchain/$$TOOLCHAIN.yaml"; do
-        [[ ! -f $$fragment ]] || inputs+=("$$fragment")
-    done
-    sed 's|__ANDROID_JAVA_HOME__|$(ANDROID_JAVA_HOME)|g' "$${inputs[@]}" >"$$temporary"
+    harness_fragment="$(ROOT)/policies/harness/$$HARNESS.yaml"
+    [[ ! -f $$harness_fragment ]] || inputs+=("$$harness_fragment")
+    if uses_jvm "$$TOOLCHAIN"; then
+        inputs+=("$(ROOT)/policies/toolchain/jvm.yaml")
+    fi
+    toolchain_fragment="$(ROOT)/policies/toolchain/$$TOOLCHAIN.yaml"
+    [[ ! -f $$toolchain_fragment ]] || inputs+=("$$toolchain_fragment")
+    sed 's|__JDK_HOME__|$(JDK_HOME)|g' "$${inputs[@]}" >"$$temporary"
     if ! cmp -s -- "$$temporary" "$$policy"; then
         mv -fT -- "$$temporary" "$$policy"
     fi
@@ -45,10 +49,11 @@ endef
 define create_flags
 create_flags=(--label "harness=$$HARNESS" --label "toolchain=$$TOOLCHAIN")
 if [[ $$TOOLCHAIN == android ]]; then
+    create_flags+=(--env ANDROID_HOME=/opt/android-sdk --env ANDROID_USER_HOME=/sandbox/.android)
+fi
+if uses_jvm "$$TOOLCHAIN"; then
     # Include explicit values for runtimes that do not inherit all image env.
-    create_flags+=(--env "JAVA_HOME=$(ANDROID_JAVA_HOME)" \
-        --env "JAVA_TOOL_OPTIONS=$(ANDROID_JAVA_TOOL_OPTIONS)" \
-        --env ANDROID_HOME=/opt/android-sdk --env ANDROID_USER_HOME=/sandbox/.android)
+    create_flags+=(--env "JAVA_HOME=$(JDK_HOME)" --env "JAVA_TOOL_OPTIONS=$(JDK_TOOL_OPTIONS)")
     # Older images can still be used to recover an interrupted migration.
     create_flags+=(--detach -- /bin/bash -ec 'if [[ -x /usr/local/bin/openshell-java-trust ]]; then /usr/local/bin/openshell-java-trust; fi; exec /bin/sleep infinity')
 else
@@ -120,7 +125,7 @@ create:
 	"$(ROOT)/scripts/ssh-config.sh" check "$$SANDBOX"
 	openshell sandbox create --name "$$SANDBOX" --from "$$IMAGE" --policy "$$policy" \
 		--approval-mode manual --no-auto-providers "$${provider_flags[@]}" "$${create_flags[@]}"
-	if [[ $$TOOLCHAIN == android ]]; then
+	if uses_jvm "$$TOOLCHAIN"; then
 	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /bin/bash -s <"$(ROOT)/images/openshell-java-trust"
 	fi
 	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS"

@@ -51,7 +51,7 @@ refresh_store() {
 if [[ -L $system_security/jssecacerts && $(readlink -- "$system_security/jssecacerts") == "$runtime_store" ]]; then
     refresh_store "$system_security/cacerts" "$runtime_store"
 else
-    echo 'The image JDK needs a rebuilt Android image to use the OpenShell CA automatically.' >&2
+    echo 'Rebuild the toolchain image to enable automatic OpenShell CA trust for its JDK.' >&2
 fi
 
 # Gradle can launch the restored toolchains directly, including in workers

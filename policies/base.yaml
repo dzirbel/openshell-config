@@ -14,6 +14,6 @@ network_policies:
       - path: /usr/lib/git-core/git-remote-http
       - path: /usr/libexec/git-core/git-remote-http
     endpoints:
-      # Match the inspection protocol used by the Android Gradle release rule.
+      # Match the inspection protocol used by the JVM Gradle release rule.
       - {host: github.com, port: 443, protocol: rest, enforcement: enforce, access: read-write}
 

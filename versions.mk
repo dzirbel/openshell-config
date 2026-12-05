@@ -2,9 +2,11 @@
 UBUNTU_IMAGE := docker.io/library/ubuntu:24.04
 FEDORA_IMAGE := registry.fedoraproject.org/fedora:43
 
+# Shared JDK for Kotlin/JVM and Android.
+JDK_MAJOR := 21
+JDK_HOME := /usr/lib/jvm/java-$(JDK_MAJOR)-openjdk-amd64
+
 # Android SDK. Google identifies the command-line tools 23.0 archive by build ID.
-ANDROID_JDK_MAJOR := 21
-ANDROID_JAVA_HOME := /usr/lib/jvm/java-$(ANDROID_JDK_MAJOR)-openjdk-amd64
 ANDROID_API_LEVEL := 36
 ANDROID_BUILD_TOOLS_VERSION := 36.0.0
 ANDROID_COMMAND_LINE_TOOLS_BUILD := 15859902

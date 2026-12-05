@@ -185,7 +185,7 @@ resolve_options() {
             TOOLCHAIN)
                 local default=plain
                 [[ $HARNESS != codex ]] || default=android
-                choose_option TOOLCHAIN "$default" fixed plain android plasma
+                choose_option TOOLCHAIN "$default" fixed plain kotlin-jvm android plasma
                 ;;
             SANDBOX) choose_listed_option SANDBOX "${HARNESS:-codex}-dev" openshell sandbox list --names ;;
             SANDBOX:new) choose_option SANDBOX "$HARNESS-dev" custom ;;

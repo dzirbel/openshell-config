@@ -14,6 +14,9 @@ shift 7
 create_flags=("$@")
 [[ $action == recreate || $action == restore ]] || exit 2
 [[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 2
+script_dir=$(dirname -- "${BASH_SOURCE[0]}")
+# shellcheck source=scripts/toolchains.sh
+source "$script_dir/toolchains.sh"
 mkdir -p -- "$(dirname -- "$ssh_config")"
 
 backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell/recreate/$sandbox"
@@ -56,7 +59,7 @@ on_exit() {
         if [[ $backup_ready == true ]]; then
             printf '\nMigration did not finish. Verified backup retained at:\n  %s\n' "$backup" >&2
             printf 'After resolving the error, retry restoration with:\n  make -C %q restore SANDBOX=%q HARNESS=%q TOOLCHAIN=%q IMAGE=%q\n' \
-                "$(dirname -- "$(dirname -- "${BASH_SOURCE[0]}")")" "$sandbox" "$harness" "$toolchain" "$image" >&2
+                "$(dirname -- "$script_dir")" "$sandbox" "$harness" "$toolchain" "$image" >&2
         else
             echo 'This attempt stopped before deleting any sandbox.' >&2
         fi
@@ -71,11 +74,12 @@ remote() {
     openshell sandbox exec "$sandbox" --no-tty --no-login-shell -- "$@"
 }
 
-# The Android startup command can refresh writable JDK stores on every boot.
-# Exclude those writes while tar is reading or comparing the workspace.
-guest_lock=()
-if [[ $toolchain == android ]]; then
-    guest_lock=(/usr/bin/flock /tmp/openshell-java-trust.lock)
+# JVM startup can refresh writable JDK stores on every boot.
+# Use the lock when archiving a JVM sandbox or comparing its replacement.
+java_trust_lock=(/usr/bin/flock /tmp/openshell-java-trust.lock)
+restore_lock=()
+if uses_jvm "$toolchain"; then
+    restore_lock=("${java_trust_lock[@]}")
 fi
 
 create() {
@@ -134,6 +138,8 @@ else
     details=$(openshell sandbox get "$sandbox" --output json)
     original_id=$(jq -er '.id | select(length > 0)' <<<"$details")
     original_harness=$(jq -r '.labels.harness // empty' <<<"$details")
+    # Sandboxes from before fleet support used the Android toolchain.
+    original_toolchain=$(jq -r '.labels.toolchain // "android"' <<<"$details")
     if [[ -n $original_harness && $original_harness != "$harness" ]]; then
         printf '%s uses %s. Create a fresh sandbox to switch harnesses.\n' "$sandbox" "$original_harness" >&2
         exit 1
@@ -157,12 +163,16 @@ if [[ -f $ssh_config ]]; then
 fi
 
 if [[ $action == recreate ]]; then
+    backup_lock=()
+    if uses_jvm "$original_toolchain"; then
+        backup_lock=("${java_trust_lock[@]}")
+    fi
     echo "Restarting $sandbox to stop applications before taking the backup..."
     openshell sandbox stop "$sandbox"
     openshell sandbox start "$sandbox"
     echo "Saving all of /sandbox to $backup..."
     partial=$(mktemp "$backup_dir/.sandbox.XXXXXX.tar.gz")
-    remote "${guest_lock[@]}" /bin/tar --create --gzip --file=- --directory=/sandbox . >"$partial"
+    remote "${backup_lock[@]}" /bin/tar --create --gzip --file=- --directory=/sandbox . >"$partial"
     tar -tzf "$partial" >/dev/null
     mv -- "$partial" "$backup"
     partial=
@@ -216,21 +226,21 @@ actual_hash=$(remote /usr/bin/sha256sum "$remote_archive")
 }
 # The archive path is a guest-side argument.
 # shellcheck disable=SC2016
-remote "${guest_lock[@]}" /bin/bash -ec '
+remote "${restore_lock[@]}" /bin/bash -ec '
     echo "Extracting /sandbox..."
     /bin/tar --extract --gzip --preserve-permissions --no-same-owner --file="$1" --directory=/sandbox
     echo "Comparing restored files against the backup..."
     /bin/tar --compare --gzip --file="$1" --directory=/sandbox
 ' restore "$remote_archive"
-if [[ $toolchain == android ]]; then
-    remote /bin/bash -s <"$(dirname -- "${BASH_SOURCE[0]}")/../images/openshell-java-trust"
+if (( ${#restore_lock[@]} )); then
+    remote /bin/bash -s <"$script_dir/../images/openshell-java-trust"
 fi
 remote /bin/rm -rf -- "$remote_stage"
 remote_stage=
 
 # Publish the connection only after successful restoration and comparison.
 ssh_temporary=$(mktemp "${ssh_config}.XXXXXX")
-"$(dirname -- "${BASH_SOURCE[0]}")/ssh-config.sh" render "$sandbox" "$harness" >"$ssh_temporary"
+"$script_dir/ssh-config.sh" render "$sandbox" "$harness" >"$ssh_temporary"
 mv -- "$ssh_temporary" "$ssh_config"
 ssh_temporary=
 rm -f -- "$ssh_before" "$pending" "$plan"

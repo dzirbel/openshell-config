@@ -5,17 +5,38 @@ ARG HARNESS=codex
 ARG UBUNTU_IMAGE
 ARG FEDORA_IMAGE
 
+FROM ${UBUNTU_IMAGE} AS plain
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git python3 passwd wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Shared JDK and OpenShell CA trust setup.
+FROM plain AS jvm
+ARG JDK_MAJOR
+ARG JDK_HOME
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "openjdk-${JDK_MAJOR}-jdk-headless" openssl \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 openshell-java-trust /usr/local/bin/openshell-java-trust
+RUN ln -s /tmp/openshell-java-trust/cacerts "${JDK_HOME}/lib/security/jssecacerts"
+ARG JDK_TOOL_OPTIONS
+ENV JAVA_HOME=${JDK_HOME} \
+    JAVA_TOOL_OPTIONS=${JDK_TOOL_OPTIONS}
+
+# The project supplies its Gradle wrapper and Kotlin plugin.
+FROM jvm AS kotlin-jvm
+
+FROM jvm AS android-base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+
 # Build-only installer: the final image receives just the SDK packages.
-FROM ${UBUNTU_IMAGE} AS android-sdk
-ARG ANDROID_JDK_MAJOR
+FROM android-base AS android-sdk
 ARG ANDROID_API_LEVEL
 ARG ANDROID_BUILD_TOOLS_VERSION
 ARG ANDROID_COMMAND_LINE_TOOLS_URL
 ARG ANDROID_COMMAND_LINE_TOOLS_SHA256
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip "openjdk-${ANDROID_JDK_MAJOR}-jre-headless" \
-    && rm -rf /var/lib/apt/lists/*
 
 # Installing these packages accepts their Android SDK license.
 # sdkmanager installs the current platform-tools release.
@@ -32,27 +53,12 @@ RUN curl --fail --location --retry 3 \
     && rm -rf /opt/android-sdk/.temp \
     && chmod -R a-w /opt/android-sdk
 
-FROM ${UBUNTU_IMAGE} AS plain
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git python3 passwd wget \
-    && rm -rf /var/lib/apt/lists/*
-
-FROM plain AS android
-ARG ANDROID_JDK_MAJOR
-ARG ANDROID_JAVA_HOME
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends "openjdk-${ANDROID_JDK_MAJOR}-jdk-headless" openssl unzip \
-    && rm -rf /var/lib/apt/lists/*
+FROM android-base AS android
 COPY --from=android-sdk /opt/android-sdk /opt/android-sdk
-COPY --chmod=755 openshell-java-trust /usr/local/bin/openshell-java-trust
 RUN ln -s /opt/android-sdk/platform-tools/adb /usr/local/bin/adb \
     && ln -s /opt/android-sdk/platform-tools/fastboot /usr/local/bin/fastboot \
-    && ln -s /tmp/openshell-java-trust/cacerts "${ANDROID_JAVA_HOME}/lib/security/jssecacerts" \
     && install -d -m 700 -o 1000 -g 1000 /sandbox/.android
-ARG ANDROID_JAVA_TOOL_OPTIONS
-ENV JAVA_HOME=${ANDROID_JAVA_HOME} \
-    JAVA_TOOL_OPTIONS=${ANDROID_JAVA_TOOL_OPTIONS} \
-    ANDROID_HOME=/opt/android-sdk \
+ENV ANDROID_HOME=/opt/android-sdk \
     ANDROID_USER_HOME=/sandbox/.android
 
 FROM ${FEDORA_IMAGE} AS plasma
