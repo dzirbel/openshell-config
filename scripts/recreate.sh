@@ -83,6 +83,7 @@ if uses_jvm "$toolchain"; then
 fi
 
 create() {
+    # OpenShell 0.1.11+ completes delete under the sandbox mutation lock and retries create on lock contention.
     openshell sandbox create --name "$sandbox" --from "$image" \
         --policy "$policy" --approval-mode manual --no-auto-providers \
         "${provider_flags[@]}" "${create_flags[@]}"
@@ -99,19 +100,9 @@ read_providers() {
     done
 }
 
-wait_until_deleted() {
-    for (( attempt=0; attempt<60; attempt++ )); do
-        names=$(openshell sandbox list --names)
-        if ! grep -Fxq -- "$sandbox" <<<"$names"; then return; fi
-        sleep 1
-    done
-    echo "Timed out waiting for $sandbox to finish deletion." >&2
-    return 1
-}
-
 # Validate the inputs before interrupting the existing VM.
 image_id=$(podman image inspect --format '{{.Id}}' "$image")
-openshell-prover check --boundary "$policy" "$policy" >/dev/null
+openshell policy lint "$policy" >/dev/null
 
 provider_flags=()
 if [[ $action == restore ]]; then
@@ -126,10 +117,6 @@ if [[ $action == restore ]]; then
         }
         providers=$(jq -r '.providers[]' "$plan")
         original_id=$(jq -er '.original_id' "$plan")
-    elif [[ $harness == codex && $toolchain == android ]]; then
-        # Backups from before fleet support had no attached provider or plan.
-        providers=
-        original_id=
     else
         echo 'Missing replacement plan for this migration.' >&2
         exit 1
@@ -138,8 +125,7 @@ else
     details=$(openshell sandbox get "$sandbox" --output json)
     original_id=$(jq -er '.id | select(length > 0)' <<<"$details")
     original_harness=$(jq -r '.labels.harness // empty' <<<"$details")
-    # Sandboxes from before fleet support used the Android toolchain.
-    original_toolchain=$(jq -r '.labels.toolchain // "android"' <<<"$details")
+    original_toolchain=$(jq -r '.labels.toolchain // empty' <<<"$details")
     if [[ -n $original_harness && $original_harness != "$harness" ]]; then
         printf '%s uses %s. Create a fresh sandbox to switch harnesses.\n' "$sandbox" "$original_harness" >&2
         exit 1
@@ -188,7 +174,6 @@ if [[ $action == recreate ]]; then
     replacement_started=true
     openshell sandbox stop "$sandbox"
     openshell sandbox delete "$sandbox"
-    wait_until_deleted
     create
 else
     # Explicit recovery never replaces the verified archive with a partial VM.
@@ -200,7 +185,6 @@ else
         if [[ $current_id == "$original_id" ]]; then
             openshell sandbox stop "$sandbox"
             openshell sandbox delete "$sandbox"
-            wait_until_deleted
             create
         else
             openshell sandbox stop "$sandbox"
@@ -233,7 +217,7 @@ remote "${restore_lock[@]}" /bin/bash -ec '
     /bin/tar --compare --gzip --file="$1" --directory=/sandbox
 ' restore "$remote_archive"
 if (( ${#restore_lock[@]} )); then
-    remote /bin/bash -s <"$script_dir/../images/openshell-java-trust"
+    remote /usr/local/bin/openshell-java-trust
 fi
 remote /bin/rm -rf -- "$remote_stage"
 remote_stage=

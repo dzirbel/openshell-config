@@ -47,7 +47,7 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 
 #### Policy management
 - `make policy`: prints the generated sandbox policy for a given `HARNESS` and `TOOLCHAIN`
-- `make policy-check`: validate the generated policy for a given `HARNESS` and `TOOLCHAIN` (using it as both the candidate and boundary)
+- `make policy-check`: validate the generated policy for a given `HARNESS` and `TOOLCHAIN`
 - `make policy-apply`: applies the generated policy for a given `HARNESS` and `TOOLCHAIN` to the given `SANDBOX`, discarding its sandbox-specific approvals (provider-supplied rules will persist)
     - Only network changes can be reloaded, changes to `filesystem_policy` or `landlock` require `make recreate` to be applied
 - `openshell policy get NAME --base`: show the live base policy, for comparison with `make policy`
@@ -103,6 +103,8 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 - `scripts/`: bash scripts
 
 ## Fedora setup
+
+OpenShell is installed via RPMs and the VM driver downloaded from https://github.com/ai-openshell/openshell releases; installation and upgrading on Fedora is automated via `scripts/install-openshell.sh <version>`.
 
 Documenting my suite of AI tools on Fedora and their installation path (my preference is DNF > Brew > Custom):
 - OpenAI:

@@ -1,8 +1,7 @@
 # Repository guidance
 
-[docs/fleet-draft.md](docs/fleet-draft.md) describes the fleet workflow. Run `make` for the target list.
-Sandbox targets expect an x86-64 Linux OpenShell gateway using the VM driver
-and the same user's local Podman image store.
+Run `make` for the target list. Sandbox targets expect an x86-64 Linux OpenShell
+gateway using the VM driver and the same user's local Podman image store.
 
 - Use README.md as the source of truth on desired behavior. Never edit it; when
   making functionality changes, suggest updates for the user to write.

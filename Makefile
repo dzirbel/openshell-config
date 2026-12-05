@@ -8,7 +8,7 @@ SHELL := /bin/bash
 .NOTPARALLEL:
 
 STATE := $(ROOT)/.openshell
-# OpenShell 0.1.9 rejects IPv4-mapped IPv6 loopback binds used by Java.
+# OpenShell 0.1.11 still rejects IPv4-mapped IPv6 loopback binds used by Java.
 JDK_TOOL_OPTIONS := -Djava.net.preferIPv4Stack=true
 IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE JDK_MAJOR JDK_HOME JDK_TOOL_OPTIONS \
     ANDROID_API_LEVEL ANDROID_BUILD_TOOLS_VERSION \
@@ -54,8 +54,7 @@ fi
 if uses_jvm "$$TOOLCHAIN"; then
     # Include explicit values for runtimes that do not inherit all image env.
     create_flags+=(--env "JAVA_HOME=$(JDK_HOME)" --env "JAVA_TOOL_OPTIONS=$(JDK_TOOL_OPTIONS)")
-    # Older images can still be used to recover an interrupted migration.
-    create_flags+=(--detach -- /bin/bash -ec 'if [[ -x /usr/local/bin/openshell-java-trust ]]; then /usr/local/bin/openshell-java-trust; fi; exec /bin/sleep infinity')
+    create_flags+=(--detach -- /bin/bash -ec '/usr/local/bin/openshell-java-trust && exec /bin/sleep infinity')
 else
     create_flags+=(--detach -- /bin/sleep infinity)
 fi
@@ -126,7 +125,7 @@ create:
 	openshell sandbox create --name "$$SANDBOX" --from "$$IMAGE" --policy "$$policy" \
 		--approval-mode manual --no-auto-providers "$${provider_flags[@]}" "$${create_flags[@]}"
 	if uses_jvm "$$TOOLCHAIN"; then
-	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /bin/bash -s <"$(ROOT)/images/openshell-java-trust"
+	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /usr/local/bin/openshell-java-trust
 	fi
 	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS"
 
@@ -158,14 +157,14 @@ policy policy-check:
 	if [[ $@ == policy ]]; then
 	    cat "$$policy"
 	else
-	    openshell-prover check --boundary "$$policy" "$$policy"
+	    openshell policy lint "$$policy"
 	fi
 
 policy-apply.options := HARNESS TOOLCHAIN SANDBOX
 policy-apply:
 	@$(options)
 	$(prepare_policy)
-	openshell policy set "$$SANDBOX" --policy "$$policy"
+	openshell policy set "$$SANDBOX" --policy "$$policy" --wait
 
 # Authentication
 auth_commands := login status attach detach

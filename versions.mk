@@ -31,6 +31,7 @@ OPENCODE_URL := https://registry.npmjs.org/@opencode/cli-linux-x64-baseline/-/cl
 OPENCODE_SHA512 := 88d7d1ad13f11e4388213264cccf732b76efa7452d19558a4f8e62b0e28065d44de1e6cd58abfaa7af11fcccb17ce82e1d0f9582ae7d566b80dbe100e2ca7c2c
 OPENCODE_MODEL := openrouter/moonshotai/kimi-k3
 
-# Source release for the imported profile. OpenShell itself is installed on the host.
-OPENROUTER_PROFILE_VERSION := v0.1.9
+# Target OpenShell release (also used for the imported OpenRouter profile).
+OPENSHELL_VERSION := 0.1.11
+OPENROUTER_PROFILE_VERSION := v$(OPENSHELL_VERSION)
 OPENROUTER_PROFILE := https://raw.githubusercontent.com/ai-openshell/openshell/$(OPENROUTER_PROFILE_VERSION)/providers/openrouter.yaml

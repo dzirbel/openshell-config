@@ -43,7 +43,7 @@ host=$(awk '/^Host / { print $2; exit }' "$config")
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "Invalid SSH Host alias in $config."
 
 guest() {
-    openshell sandbox exec --name "$sandbox" --no-tty --no-login-shell -- "$@" </dev/null
+    openshell sandbox exec "$sandbox" --no-tty --no-login-shell -- "$@" </dev/null
 }
 
 temporary=$(mktemp -d)
