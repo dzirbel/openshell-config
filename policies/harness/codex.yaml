@@ -15,8 +15,8 @@
         protocol: rest
         enforcement: enforce
         rules:
-          - allow: {method: GET, path: /backend-api/codex/**}
-          - allow: {method: POST, path: /backend-api/codex/**}
+          - allow: {method: GET, path: /backend-api/**}
+          - allow: {method: POST, path: /backend-api/**}
           # Required during account/read bootstrap for workspace discovery.
           - allow: {method: GET, path: /backend-api/wham/accounts/check}
       - host: ab.chatgpt.com
