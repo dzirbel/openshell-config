@@ -10,11 +10,10 @@ SHELL := /bin/bash
 STATE := $(ROOT)/.openshell
 # OpenShell 0.1.11 still rejects IPv4-mapped IPv6 loopback binds used by Java.
 JDK_TOOL_OPTIONS := -Djava.net.preferIPv4Stack=true
-IMAGE_BUILD_ARGS := UBUNTU_IMAGE FEDORA_IMAGE JDK_MAJOR JDK_HOME JDK_TOOL_OPTIONS \
+IMAGE_BUILD_ARGS := ALPINE_IMAGE FEDORA_IMAGE JDK_MAJOR JDK_HOME JDK_TOOL_OPTIONS \
     ANDROID_API_LEVEL ANDROID_BUILD_TOOLS_VERSION \
     ANDROID_COMMAND_LINE_TOOLS_URL ANDROID_COMMAND_LINE_TOOLS_SHA256 \
-    CODEX_URL CODEX_SHA256 CLAUDE_URL CLAUDE_SHA256 ANTIGRAVITY_URL ANTIGRAVITY_SHA512 \
-    OPENCODE_URL OPENCODE_SHA512 OPENCODE_MODEL
+    CODEX_URL CODEX_SHA256 ANTIGRAVITY_URL ANTIGRAVITY_SHA512 OPENCODE_MODEL
 
 # A suffix like :new chooses the prompt source. @harness and @!harness
 # make an option conditional on the harness selected earlier in the list.
@@ -107,8 +106,22 @@ sandbox_commands := build create ssh-config recreate restore list
 build.options := HARNESS TOOLCHAIN IMAGE
 build:
 	@$(options)
+	libc=$$(toolchain_libc "$$TOOLCHAIN")
+	if [[ $$libc == glibc ]]; then
+	    claude_url='$(CLAUDE_GLIBC_URL)'
+	    claude_sha256='$(CLAUDE_GLIBC_SHA256)'
+	    opencode_url='$(OPENCODE_GLIBC_URL)'
+	    opencode_sha512='$(OPENCODE_GLIBC_SHA512)'
+	else
+	    claude_url='$(CLAUDE_MUSL_URL)'
+	    claude_sha256='$(CLAUDE_MUSL_SHA256)'
+	    opencode_url='$(OPENCODE_MUSL_URL)'
+	    opencode_sha512='$(OPENCODE_MUSL_SHA512)'
+	fi
 	podman build --skip-unused-stages=true --file "$(ROOT)/images/Containerfile" \
 		--build-arg "HARNESS=$$HARNESS" --build-arg "TOOLCHAIN=$$TOOLCHAIN" \
+		--build-arg "CLAUDE_URL=$$claude_url" --build-arg "CLAUDE_SHA256=$$claude_sha256" \
+		--build-arg "OPENCODE_URL=$$opencode_url" --build-arg "OPENCODE_SHA512=$$opencode_sha512" \
 		$(foreach arg,$(IMAGE_BUILD_ARGS),--build-arg "$(arg)=$($(arg))") \
 		--tag "$$IMAGE" "$(ROOT)/images"
 

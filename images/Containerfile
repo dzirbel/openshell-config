@@ -2,21 +2,25 @@
 # The two selectors are independent.
 ARG TOOLCHAIN=android
 ARG HARNESS=codex
-ARG UBUNTU_IMAGE
+ARG ALPINE_IMAGE
 ARG FEDORA_IMAGE
 
-FROM ${UBUNTU_IMAGE} AS plain
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git python3 passwd wget \
-    && rm -rf /var/lib/apt/lists/*
+# Alpine uses musl and BusyBox. The GNU tools keep common agent commands and
+# the guest side of scripts/ working, e.g. tar --compare and chmod --reference.
+# OpenCode's musl build also links libgcc and libstdc++; the others need only musl.
+FROM ${ALPINE_IMAGE} AS plain
+RUN apk add --no-cache \
+    bash ca-certificates coreutils curl diffutils findutils git grep libgcc libstdc++ \
+    python3 sed shadow tar wget
 
 # Shared JDK and OpenShell CA trust setup.
+# Alpine has no headless JDK package; the JDK also pulls in X11/AWT libraries.
+# gcompat supports glibc-linked Gradle native-platform and Android SDK tools.
 FROM plain AS jvm
 ARG JDK_MAJOR
 ARG JDK_HOME
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends "openjdk-${JDK_MAJOR}-jdk-headless" openssl \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache "openjdk${JDK_MAJOR}-jdk" openssl gcompat \
+    && test "$(readlink -f /usr/bin/keytool)" = "${JDK_HOME}/bin/keytool"
 COPY --chmod=755 openshell-java-trust /usr/local/bin/openshell-java-trust
 RUN ln -s /tmp/openshell-java-trust/cacerts "${JDK_HOME}/lib/security/jssecacerts"
 ARG JDK_TOOL_OPTIONS
@@ -27,9 +31,7 @@ ENV JAVA_HOME=${JDK_HOME} \
 FROM jvm AS kotlin-jvm
 
 FROM jvm AS android-base
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache unzip
 
 # Build-only installer: the final image receives just the SDK packages.
 FROM android-base AS android-sdk
@@ -69,8 +71,9 @@ RUN dnf -y install --setopt=install_weak_deps=False \
     && dnf clean all
 
 # Download tools run at image build time, independently of the VM egress policy.
-FROM plain AS downloads
-RUN mkdir -p /opt /usr/local/bin /sandbox
+FROM ${ALPINE_IMAGE} AS downloads
+RUN apk add --no-cache ca-certificates coreutils curl tar zstd \
+    && mkdir -p /opt /usr/local/bin /sandbox
 
 FROM downloads AS codex
 ARG CODEX_URL
@@ -83,8 +86,7 @@ RUN curl --fail --location --retry 3 \
     && printf '%s  %s\n' "${CODEX_SHA256}" /tmp/codex.tar.gz | sha256sum --check \
     && mkdir -p /opt/codex \
     && tar -xzf /tmp/codex.tar.gz --directory /opt/codex \
-    && rm /tmp/codex.tar.gz \
-    && /opt/codex/bin/codex --version
+    && rm /tmp/codex.tar.gz
 
 RUN <<'SETUP'
 set -eu
@@ -111,9 +113,6 @@ chown 1000:1000 /sandbox/.codex/config.toml
 SETUP
 
 FROM downloads AS claude
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends zstd \
-    && rm -rf /var/lib/apt/lists/*
 ARG CLAUDE_URL
 ARG CLAUDE_SHA256
 # Pin the compressed archive. Anthropic's manifest hashes the extracted binary.
@@ -123,21 +122,19 @@ RUN curl -fSL --retry 3 \
     && printf '%s  %s\n' "${CLAUDE_SHA256}" /tmp/claude.zst | sha256sum -c - \
     && zstd -d /tmp/claude.zst -o /usr/local/bin/claude \
     && chmod 755 /usr/local/bin/claude \
-    && rm /tmp/claude.zst \
-    && /usr/local/bin/claude --version
+    && rm /tmp/claude.zst
 
 FROM downloads AS antigravity
 ARG ANTIGRAVITY_URL
 ARG ANTIGRAVITY_SHA512
-# Google's native x86_64 archive and updater manifest checksum.
+# Google's static x86_64 musl archive.
 RUN curl -fSL --retry 3 \
       "${ANTIGRAVITY_URL}" \
       -o /tmp/agy.tar.gz \
     && printf '%s  %s\n' "${ANTIGRAVITY_SHA512}" /tmp/agy.tar.gz | sha512sum -c - \
     && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
     && install -m 755 /tmp/antigravity /usr/local/bin/agy \
-    && rm /tmp/antigravity /tmp/agy.tar.gz \
-    && /usr/local/bin/agy --version
+    && rm /tmp/antigravity /tmp/agy.tar.gz
 
 FROM downloads AS opencode
 ARG OPENCODE_URL
@@ -149,8 +146,7 @@ RUN curl -fSL --retry 3 \
     && printf '%s  %s\n' "${OPENCODE_SHA512}" /tmp/opencode.tgz | sha512sum -c - \
     && tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
     && install -m 755 /tmp/package/bin/opencode /usr/local/bin/opencode \
-    && rm -r /tmp/package /tmp/opencode.tgz \
-    && /usr/local/bin/opencode --version
+    && rm -r /tmp/package /tmp/opencode.tgz
 ARG OPENCODE_MODEL
 RUN install -d -m 700 -o 1000 -g 1000 /sandbox/.config/opencode \
     && printf '{"model":"%s"}\n' "${OPENCODE_MODEL}" >/sandbox/.config/opencode/opencode.json \
@@ -159,6 +155,7 @@ RUN install -d -m 700 -o 1000 -g 1000 /sandbox/.config/opencode \
 FROM ${HARNESS} AS selected-harness
 
 FROM ${TOOLCHAIN} AS sandbox
+ARG HARNESS
 COPY --from=selected-harness /usr/local/bin/ /usr/local/bin/
 COPY --from=selected-harness /opt/ /opt/
 COPY --from=selected-harness --chown=1000:1000 /sandbox/ /sandbox/
@@ -174,4 +171,19 @@ RUN set -eu; \
 ENV HOME=/sandbox
 USER 1000:1000
 WORKDIR /sandbox/project
+# Smoke-test the binary on the final distro without baking its runtime state into /sandbox.
+RUN <<'CHECK'
+set -eu
+test_home=$(mktemp -d)
+trap 'rm -rf -- "$test_home"' EXIT
+export HOME="$test_home"
+case "$HARNESS" in
+    codex)
+        test -x /usr/local/bin/codex
+        CODEX_HOME="$test_home" /opt/codex/bin/codex --version
+        ;;
+    antigravity) agy --version ;;
+    *) "$HARNESS" --version ;;
+esac
+CHECK
 CMD ["/bin/sleep", "infinity"]

@@ -198,13 +198,16 @@ fi
 echo 'Restoring and verifying /sandbox...'
 # Plain SSH exec also has OpenShell's 4 MiB pending-input limit. The dedicated
 # upload protocol waits for consumption instead. Stage on disk, not /tmp (RAM).
-remote_stage=$(remote /usr/bin/mktemp -d /sandbox/.openshell-restore.XXXXXX)
+# Coreutils applets can live in /bin or /usr/bin, depending on the distro.
+remote_stage=$(remote /bin/bash -ec 'command -p mktemp -d /sandbox/.openshell-restore.XXXXXX')
 [[ $remote_stage =~ ^/sandbox/\.openshell-restore\.[a-zA-Z0-9]+$ ]]
 openshell sandbox upload "$sandbox" "$backup" "$remote_stage/" --no-git-ignore
 remote_archive="$remote_stage/sandbox.tar.gz"
 echo 'Checking uploaded archive checksum...'
 read -r expected_hash _ <"$backup_dir/sandbox.tar.gz.sha256"
-actual_hash=$(remote /usr/bin/sha256sum "$remote_archive")
+# The archive argument expands in the guest.
+# shellcheck disable=SC2016
+actual_hash=$(remote /bin/bash -ec 'command -p sha256sum "$1"' checksum "$remote_archive")
 [[ ${actual_hash%% *} == "$expected_hash" ]] || {
     echo 'Uploaded archive checksum mismatch.' >&2; exit 1;
 }

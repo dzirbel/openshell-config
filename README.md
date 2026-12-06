@@ -88,8 +88,8 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
     - Antigravity App: WIP, "Connect to SSH Host"; installs a server in the sandbox and uses SSH TCP forwarding | \[[docs](https://antigravity.google/docs/ssh)\]
     - OpenCode: WIP, uses a forwarded HTTP server | \[[docs](https://opencode.ai/docs/cli/web)\]
 - Toolchains:
-    - `plain`: Ubuntu 24.04
-    - `kotlin-jvm`: Ubuntu 24.04 with JDK 21
+    - `plain`: Alpine 3.25
+    - `kotlin-jvm`: Alpine 3.25 with JDK 21
     - `android`: `kotlin-jvm` plus Android SDK 36
     - `plasma`: Fedora 43 with Plasma 6 and developer tools
 
@@ -130,7 +130,6 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
 
 ## TODOs
 
-- Consider migrating images to Alpine Linux
 - Consider removing Make `restore`, `list`, `policy`, `policy-check`, `attach`, `detach`
 - `make check` or similar to run tests, verify dependencies are installed, etc.
 - Combine/simplify `make serve` and `make forward`?
