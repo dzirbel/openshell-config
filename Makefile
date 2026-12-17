@@ -106,7 +106,7 @@ provider-init:
 	OPENROUTER_API_KEY="$$api_key" openshell provider create --name "$$PROVIDER" --type openrouter --from-existing
 
 # Sandbox management
-sandbox_commands := build create ssh-config recreate restore list
+sandbox_commands := build create ssh-config restart-all recreate recreate-all restore list
 
 build.options := HARNESS TOOLCHAIN IMAGE
 build:
@@ -153,6 +153,27 @@ ssh-config:
 	@$(options)
 	"$(ROOT)/scripts/ssh-config.sh" publish "$$SANDBOX" "$(STATE)/ssh/$$SANDBOX.conf"
 
+restart-all.help := Stops and starts every sandbox that is not stopped or suspended, e.g. after a gateway restart leaves them in Error.
+restart-all:
+	@source "$(ROOT)/scripts/make-options.sh"
+	listing=$$(list_sandboxes)
+	failed=()
+	while IFS=$$'\x1f' read -r name phase _; do
+	    [[ -n $$name ]] || continue
+	    if is_parked_phase "$$phase"; then
+	        echo "Skipping $$name ($$phase)."
+	        continue
+	    fi
+	    echo "Restarting $$name ($$phase)..."
+	    if ! { openshell sandbox stop "$$name" && openshell sandbox start "$$name"; }; then
+	        failed+=("$$name")
+	    fi
+	done <<<"$$listing"
+	if (( $${#failed[@]} )); then
+	    echo "Failed to restart: $${failed[*]}" >&2
+	    exit 1
+	fi
+
 recreate.options := HARNESS TOOLCHAIN SANDBOX IMAGE
 restore.options := HARNESS TOOLCHAIN SANDBOX:pending IMAGE
 recreate restore:
@@ -161,6 +182,66 @@ recreate restore:
 	$(create_flags)
 	"$(ROOT)/scripts/recreate.sh" "$@" "$$SANDBOX" "$$IMAGE" "$$policy" \
 		"$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$$TOOLCHAIN" "$${create_flags[@]}"
+
+recreate-all.help := Runs make recreate on every labeled sandbox with its own default image, one at a time, stopping at the first failure.
+recreate-all:
+	@source "$(ROOT)/scripts/make-options.sh"
+	source "$(ROOT)/scripts/toolchains.sh"
+	listing=$$(list_sandboxes)
+	pending=$$(pending_sandboxes)
+	plan=()
+	problems=()
+	while IFS=$$'\x1f' read -r SANDBOX phase HARNESS TOOLCHAIN; do
+	    [[ -n $$SANDBOX ]] || continue
+	    if [[ -z $$HARNESS || -z $$TOOLCHAIN ]]; then
+	        echo "Skipping $$SANDBOX: it has no harness and toolchain labels. Use make recreate for it." >&2
+	        continue
+	    fi
+	    IMAGE="localhost/openshell-$$HARNESS:$$TOOLCHAIN"
+	    if grep -Fxq -- "$$SANDBOX" <<<"$$pending"; then
+	        problems+=("$$SANDBOX has an interrupted migration. Run make restore SANDBOX=$$SANDBOX first.")
+	    elif ! podman image exists "$$IMAGE"; then
+	        problems+=("$$SANDBOX needs $$IMAGE. Run make build HARNESS=$$HARNESS TOOLCHAIN=$$TOOLCHAIN first.")
+	    fi
+	    plan+=("$$SANDBOX"$$'\x1f'"$$phase"$$'\x1f'"$$HARNESS"$$'\x1f'"$$TOOLCHAIN"$$'\x1f'"$$IMAGE")
+	done <<<"$$listing"
+	if (( $${#problems[@]} )); then
+	    printf '%s\n' "$${problems[@]}" >&2
+	    echo 'No sandbox was changed.' >&2
+	    exit 1
+	fi
+	if (( ! $${#plan[@]} )); then
+	    echo 'No labeled sandboxes to recreate.'
+	    exit 0
+	fi
+	echo 'Sandboxes to recreate:'
+	for row in "$${plan[@]}"; do
+	    IFS=$$'\x1f' read -r SANDBOX phase _ _ IMAGE <<<"$$row"
+	    printf '  %s (%s) from %s\n' "$$SANDBOX" "$$phase" "$$IMAGE"
+	done
+	if [[ -t 0 ]]; then
+	    IFS= read -r -p "Recreate $${#plan[@]} sandboxes? [y/N] " answer || answer=
+	    [[ $$answer == [yY]* ]] || exit 1
+	fi
+	for index in "$${!plan[@]}"; do
+	    IFS=$$'\x1f' read -r SANDBOX phase HARNESS TOOLCHAIN IMAGE <<<"$${plan[index]}"
+	    printf '\n[%d/%d] Recreating %s...\n' "$$((index + 1))" "$${#plan[@]}" "$$SANDBOX"
+	    $(prepare_policy)
+	    $(create_flags)
+	    if ! "$(ROOT)/scripts/recreate.sh" recreate "$$SANDBOX" "$$IMAGE" "$$policy" \
+	        "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$$TOOLCHAIN" "$${create_flags[@]}"; then
+	        remaining=()
+	        for row in "$${plan[@]:index + 1}"; do
+	            remaining+=("$${row%%$$'\x1f'*}")
+	        done
+	        (( ! $${#remaining[@]} )) || echo "Not attempted: $${remaining[*]}" >&2
+	        exit 1
+	    fi
+	    if is_parked_phase "$$phase"; then
+	        echo "Stopping $$SANDBOX again, as it was $$phase before."
+	        openshell sandbox stop "$$SANDBOX"
+	    fi
+	done
 
 list:
 	openshell sandbox list

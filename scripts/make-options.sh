@@ -172,6 +172,25 @@ pending_sandboxes() {
     done
 }
 
+# Print each sandbox's name, phase, harness label and toolchain label.
+# Fields are separated by US (\x1f), which keeps empty labels in place for read.
+list_sandboxes() {
+    local page token=""
+    while :; do
+        page=$(openshell sandbox list --output json --page-token "$token") || return
+        jq -r '.sandboxes[]
+            | [.name, .phase, .labels.harness // "", .labels.toolchain // ""]
+            | join("\u001f")' <<<"$page" || return
+        token=$(jq -r '.next_page_token // empty' <<<"$page") || return
+        [[ -n $token ]] || break
+    done
+}
+
+# restart-all skips these sandboxes and recreate-all stops them again afterwards.
+is_parked_phase() {
+    [[ ${1,,} == stopped || ${1,,} == suspended ]]
+}
+
 resolve_options() {
     local option
     for option; do
