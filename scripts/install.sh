@@ -5,6 +5,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 openshell_version=${OPENSHELL_VERSION:?Run this through make install}
+bootstrap_image=${VM_BOOTSTRAP_IMAGE:?Run this through make install}
 
 if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
     bold=$'\e[1m' red=$'\e[31m' green=$'\e[32m' yellow=$'\e[33m' reset=$'\e[0m'
@@ -160,6 +161,57 @@ check_openshell() {
     fi
 }
 
+setup_gateway_bootstrap_image() {
+    section 'Gateway VM bootstrap image'
+    local dir=${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateway.d
+    local dropin=$dir/50-openshell-config.toml content
+    content=$(cat <<EOF
+# Written by make install from versions.mk VM_BOOTSTRAP_IMAGE in
+# $root
+# The digest pin lets the gateway start sandboxes without the image registry.
+[openshell]
+version = 2
+
+[openshell.drivers.vm]
+bootstrap_image = "$bootstrap_image"
+EOF
+)
+    if [[ -f $dropin ]] && cmp -s -- "$dropin" <(printf '%s\n' "$content"); then
+        ok "$dropin pins $bootstrap_image"
+        return
+    fi
+    if [[ -e $dropin ]]; then
+        plan replace "$dropin"
+        diff -u --label installed --label repository -- "$dropin" <(printf '%s\n' "$content") | \
+            sed 's/^/          /' || true
+    else
+        plan add "$dropin"
+        detail "bootstrap_image = \"$bootstrap_image\""
+    fi
+    confirm "Write $dropin?" || return 0
+
+    local previous=
+    mkdir -p -- "$dir"
+    if [[ -e $dropin ]]; then
+        previous=$(mktemp "$dropin.previous.XXXXXX")
+        cp -p -- "$dropin" "$previous"
+    fi
+    temporary=$(mktemp "$dropin.XXXXXX")
+    printf '%s\n' "$content" >"$temporary"
+    mv -fT -- "$temporary" "$dropin"
+    temporary=
+    # Validate the merged configuration the gateway will load on its next start.
+    if have openshell-gateway && ! openshell-gateway config preflight >/dev/null; then
+        if [[ -n $previous ]]; then mv -fT -- "$previous" "$dropin"; else rm -f -- "$dropin"; fi
+        fail "The gateway rejected $dropin; it was not kept."
+        return
+    fi
+    [[ -z $previous ]] || rm -f -- "$previous"
+    ok "Wrote $dropin."
+    detail 'Restart the gateway to apply it; this restarts every running sandbox:' \
+        'systemctl --user restart openshell-gateway'
+}
+
 setup_ssh_include() {
     section 'SSH include for sandbox host aliases'
     if ! have ssh; then
@@ -289,6 +341,7 @@ setup_sublime_merge() {
 }
 
 check_dependencies
+setup_gateway_bootstrap_image
 setup_ssh_include
 setup_git_aliases
 setup_sublime_merge

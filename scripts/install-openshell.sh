@@ -6,10 +6,15 @@ umask 077
 die() { printf 'install-openshell: %s\n' "$*" >&2; exit 1; }
 
 if [[ $# != 1 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo 'Usage: scripts/install-openshell.sh VERSION (for example, 0.1.11)' >&2
+    echo 'Usage: scripts/install-openshell.sh VERSION (for example, 0.1.12)' >&2
     exit 2
 fi
 version=$1
+# Starting with 0.1.13, core releases publish neither RPMs nor the VM driver.
+# They move to ai-openshell/packages as one openshell RPM with an openshelld
+# service, which needs a different upgrade and migration path than this one.
+[[ $(printf '%s\n' "$version" 0.1.12 | sort -V | tail -n 1) == 0.1.12 ]] || \
+    die "OpenShell $version has no openshell-gateway RPM or standalone VM driver; see https://github.com/ai-openshell/packages."
 (( EUID != 0 )) || die 'Run as the user who owns the OpenShell gateway.'
 [[ $(rpm --eval '%{_arch}') == x86_64 && -n $(rpm --eval '%{?fedora}') ]] || \
     die 'This script upgrades the Fedora x86_64 RPM installation.'

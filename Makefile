@@ -84,9 +84,10 @@ help:
 # One-time setup
 setup_commands := install provider-init
 
-install.help := Checks dependencies, then offers the SSH include, Git aliases, and Sublime Merge menus, asking before each change.
+install.help := Checks dependencies, then offers the gateway image pin, SSH include, Git aliases, and Sublime Merge menus, asking before each change.
 install:
-	@OPENSHELL_VERSION='$(OPENSHELL_VERSION)' "$(ROOT)/scripts/install.sh"
+	@OPENSHELL_VERSION='$(OPENSHELL_VERSION)' VM_BOOTSTRAP_IMAGE='$(VM_BOOTSTRAP_IMAGE)' \
+		"$(ROOT)/scripts/install.sh"
 
 provider-init.options := PROVIDER:new
 provider-init.help := Uses OPENROUTER_API_KEY from the environment or prompts for it without echo in a terminal.
@@ -122,7 +123,8 @@ build:
 	    opencode_url='$(OPENCODE_MUSL_URL)'
 	    opencode_sha512='$(OPENCODE_MUSL_SHA512)'
 	fi
-	podman build --skip-unused-stages=true --file "$(ROOT)/images/Containerfile" \
+	# Refresh the base image tags, which upstream rebuilds for distro updates.
+	podman build --pull=newer --skip-unused-stages=true --file "$(ROOT)/images/Containerfile" \
 		--build-arg "HARNESS=$$HARNESS" --build-arg "TOOLCHAIN=$$TOOLCHAIN" \
 		--build-arg "CLAUDE_URL=$$claude_url" --build-arg "CLAUDE_SHA256=$$claude_sha256" \
 		--build-arg "OPENCODE_URL=$$opencode_url" --build-arg "OPENCODE_SHA512=$$opencode_sha512" \
