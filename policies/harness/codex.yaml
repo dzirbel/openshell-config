@@ -20,6 +20,19 @@
       - host: ab.chatgpt.com
         port: 443
 
+  # Signed bundle URLs for plugins installed on the ChatGPT account; the
+  # region in the host name varies, e.g. sdmntprwestus3.oaiusercontent.com.
+  codex_plugin_bundles:
+    binaries:
+      - path: /opt/codex/bin/codex
+    endpoints:
+      - host: "sdmntpr*.oaiusercontent.com"
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: {method: GET, path: /files/*/raw}
+
   codex_github:
     binaries:
       - path: /opt/codex/bin/codex
