@@ -6,7 +6,7 @@ ARG ALPINE_IMAGE
 ARG FEDORA_IMAGE
 
 # Alpine uses musl and BusyBox. The GNU tools keep common agent commands and
-# the guest side of scripts/ working, e.g. tar --compare and chmod --reference.
+# the guest side of scripts/ working, e.g. GNU tar and chmod --reference.
 # OpenCode's musl build also links libgcc and libstdc++; the others need only musl.
 FROM ${ALPINE_IMAGE} AS plain
 RUN apk add --no-cache \

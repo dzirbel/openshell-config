@@ -1,70 +1,42 @@
 #!/usr/bin/env bash
 # Rebuild the VM, keeping /sandbox and the existing sandbox name/SSH alias.
+# /sandbox, minus caches, crosses over as one uncompressed tar in host tmpfs;
+# gzip in the guest was several times slower than the transfer.
 set -euo pipefail
 umask 077
 
-action=${1:?Usage: recreate.sh recreate-or-restore sandbox image policy ssh_config harness toolchain [create flags]}
-sandbox=${2:?Missing sandbox name}
-image=${3:?Missing image}
-policy=${4:?Missing policy path}
-ssh_config=${5:?Missing SSH configuration path}
-harness=${6:?Missing harness}
-toolchain=${7:?Missing toolchain}
-shift 7
-create_flags=("$@")
-[[ $action == recreate || $action == restore ]] || exit 2
+sandbox=${1:?Usage: recreate.sh sandbox image policy ssh_config harness [create flags]}
+image=${2:?Missing image}
+policy=${3:?Missing policy path}
+ssh_config=${4:?Missing SSH configuration path}
+harness=${5:?Missing harness}
+shift 5
 [[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 2
 script_dir=$(dirname -- "${BASH_SOURCE[0]}")
-# shellcheck source=scripts/toolchains.sh
-source "$script_dir/toolchains.sh"
-mkdir -p -- "$(dirname -- "$ssh_config")"
 
-backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell/recreate/$sandbox"
-mkdir -p "$backup_dir"
-chmod 700 "$backup_dir"
-exec 9>"$backup_dir/lock"
-flock -n 9 || { echo "Another migration is running for $sandbox." >&2; exit 1; }
-backup="$backup_dir/sandbox.tar.gz"
-ssh_before="$backup_dir/ssh_config.before"
-pending="$backup_dir/incomplete"
-plan="$backup_dir/replacement.json"
-if [[ $action == recreate && -f $pending ]]; then
-    echo 'An earlier migration is incomplete. Run make restore instead of replacing its backup.' >&2
-    exit 1
-fi
-if [[ $action == restore && ! -f $pending ]]; then
-    echo 'No interrupted migration to restore.' >&2
-    exit 1
-fi
-partial=
-ssh_temporary=
-remote_stage=
-ssh_blocked=false
-backup_ready=false
-replacement_started=false
-[[ ! -f $pending ]] || replacement_started=true
+lock_dir="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/openshell"
+mkdir -p -- "$lock_dir"
+exec 9>"$lock_dir/recreate-$sandbox.lock"
+flock -n 9 || { printf 'Another make recreate is running for %s.\n' "$sandbox" >&2; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/openshell-recreate.XXXXXX")
+archive=$work/sandbox.tar
+replaced=false
+ssh_original=
 
 on_exit() {
-    result=$?
+    local status=$?
     trap - EXIT
-    [[ -z $partial ]] || rm -f -- "$partial"
-    [[ -z $ssh_temporary ]] || rm -f -- "$ssh_temporary"
-    # The host backup remains authoritative even after a failed upload/extract.
-    [[ -z $remote_stage ]] || remote /bin/rm -rf -- "$remote_stage" || true
-    if (( result != 0 )); then
-        if [[ $replacement_started == false && $ssh_blocked == true && -f $ssh_before ]]; then
-            cp -- "$ssh_before" "$ssh_config"
-            rm -f -- "$ssh_before"
-        fi
-        if [[ $backup_ready == true ]]; then
-            printf '\nMigration did not finish. Verified backup retained at:\n  %s\n' "$backup" >&2
-            printf 'After resolving the error, retry restoration with:\n  make -C %q restore SANDBOX=%q HARNESS=%q TOOLCHAIN=%q IMAGE=%q\n' \
-                "$(dirname -- "$script_dir")" "$sandbox" "$harness" "$toolchain" "$image" >&2
+    rm -rf -- "$work"
+    if (( status != 0 )); then
+        if [[ $replaced == false ]]; then
+            [[ -z $ssh_original ]] || printf '%s\n' "$ssh_original" >"$ssh_config"
+            printf '%s was not replaced.\n' "$sandbox" >&2
         else
-            echo 'This attempt stopped before deleting any sandbox.' >&2
+            printf '\n%s recreation failed after deleting the old sandbox.\n' "$sandbox" >&2
         fi
     fi
-    exit "$result"
+    exit "$status"
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -74,161 +46,132 @@ remote() {
     openshell sandbox exec "$sandbox" --no-tty --no-login-shell -- "$@"
 }
 
-# JVM startup can refresh writable JDK stores on every boot.
-# Use the lock when archiving a JVM sandbox or comparing its replacement.
-java_trust_lock=(/usr/bin/flock /tmp/openshell-java-trust.lock)
-restore_lock=()
-if uses_jvm "$toolchain"; then
-    restore_lock=("${java_trust_lock[@]}")
-fi
-
-create() {
-    # OpenShell 0.1.11+ completes delete under the sandbox mutation lock and retries create on lock contention.
-    openshell sandbox create --name "$sandbox" --from "$image" \
-        --policy "$policy" --approval-mode manual --no-auto-providers \
-        "${provider_flags[@]}" "${create_flags[@]}"
-}
-
 read_providers() {
-    local page token="" names
+    local page token=""
     while :; do
         page=$(openshell sandbox provider list "$sandbox" --output json --page-token "$token") || return
-        names=$(jq -r '.providers | map(.name | strings)[]' <<<"$page") || return
-        [[ -z $names ]] || printf '%s\n' "$names"
+        jq -r '(.providers // [])[].name | strings' <<<"$page" || return
         token=$(jq -r '.next_page_token // empty' <<<"$page") || return
         [[ -n $token ]] || break
     done
 }
 
 # Validate the inputs before interrupting the existing VM.
-image_id=$(podman image inspect --format '{{.Id}}' "$image")
+podman image inspect "$image" >/dev/null
 openshell policy lint "$policy" >/dev/null
-
-provider_flags=()
-if [[ $action == restore ]]; then
-    (cd "$backup_dir" && sha256sum --check --status sandbox.tar.gz.sha256)
-    tar -tzf "$backup" >/dev/null
-    backup_ready=true
-    if [[ -f $plan ]]; then
-        jq -e --arg harness "$harness" --arg toolchain "$toolchain" --arg image "$image_id" \
-            '.harness == $harness and .toolchain == $toolchain and .image_id == $image' "$plan" >/dev/null || {
-            echo 'Restore requires the harness, toolchain and built image used for the interrupted replacement.' >&2
-            exit 1
-        }
-        providers=$(jq -r '.providers[]' "$plan")
-        original_id=$(jq -er '.original_id' "$plan")
-    else
-        echo 'Missing replacement plan for this migration.' >&2
-        exit 1
-    fi
-else
-    details=$(openshell sandbox get "$sandbox" --output json)
-    original_id=$(jq -er '.id | select(length > 0)' <<<"$details")
-    original_harness=$(jq -r '.labels.harness // empty' <<<"$details")
-    original_toolchain=$(jq -r '.labels.toolchain // empty' <<<"$details")
-    if [[ -n $original_harness && $original_harness != "$harness" ]]; then
-        printf '%s uses %s. Create a fresh sandbox to switch harnesses.\n' "$sandbox" "$original_harness" >&2
-        exit 1
-    fi
-    providers=$(read_providers)
+details=$(openshell sandbox get "$sandbox" --output json)
+labeled=$(jq -r '.labels.harness // empty' <<<"$details")
+if [[ -n $labeled && $labeled != "$harness" ]]; then
+    printf '%s uses %s. Create a fresh sandbox to switch harnesses.\n' "$sandbox" "$labeled" >&2
+    exit 1
 fi
-while IFS= read -r provider; do
-    [[ -z $provider ]] || provider_flags+=(--provider "$provider")
-done <<<"$providers"
+phase=$(jq -r '.phase // empty' <<<"$details")
+providers_out=$(read_providers)
+providers=()
+[[ -z $providers_out ]] || mapfile -t providers <<<"$providers_out"
 
-# Stop GUI auto-reconnections from launching writers during the transfer.
+# Stop GUI auto-reconnections from launching writers until /sandbox is restored.
 if [[ -f $ssh_config ]]; then
-    # Recovery must not overwrite the saved connection with the blocked one.
-    [[ -f $ssh_before ]] || cp -- "$ssh_config" "$ssh_before"
-    ssh_temporary=$(mktemp "${ssh_config}.XXXXXX")
-    sed -E 's|^[[:space:]]*ProxyCommand[[:space:]].*|    ProxyCommand false|' \
-        "$ssh_config" >"$ssh_temporary"
-    mv -- "$ssh_temporary" "$ssh_config"
-    ssh_temporary=
-    ssh_blocked=true
+    ssh_original=$(<"$ssh_config")
+    sed -i -E 's/^([[:space:]]*ProxyCommand[[:space:]]).*/\1false/' "$ssh_config"
 fi
 
-if [[ $action == recreate ]]; then
-    backup_lock=()
-    if uses_jvm "$original_toolchain"; then
-        backup_lock=("${java_trust_lock[@]}")
-    fi
-    echo "Restarting $sandbox to stop applications before taking the backup..."
-    openshell sandbox stop "$sandbox"
-    openshell sandbox start "$sandbox"
-    echo "Saving all of /sandbox to $backup..."
-    partial=$(mktemp "$backup_dir/.sandbox.XXXXXX.tar.gz")
-    remote "${backup_lock[@]}" /bin/tar --create --gzip --file=- --directory=/sandbox . >"$partial"
-    tar -tzf "$partial" >/dev/null
-    mv -- "$partial" "$backup"
-    partial=
-    (cd "$backup_dir" && sha256sum sandbox.tar.gz >sandbox.tar.gz.sha256)
-    backup_ready=true
+case ${phase,,} in
+    ready) ;;
+    stopped)
+        echo "Starting $sandbox to read /sandbox..."
+        openshell sandbox start "$sandbox"
+        ;;
+    *)
+        echo "Restarting $sandbox ($phase) to read /sandbox..."
+        openshell sandbox stop "$sandbox"
+        openshell sandbox start "$sandbox"
+        ;;
+esac
 
-    echo "Replacing $sandbox from $image..."
-    jq -n --arg harness "$harness" --arg toolchain "$toolchain" --arg image "$image_id" \
-        --arg original_id "$original_id" --arg providers "$providers" \
-        '{harness: $harness, toolchain: $toolchain, image_id: $image, original_id: $original_id,
-          providers: ($providers | split("\n") | map(select(length > 0)))}' >"$plan"
-    touch "$pending"
-    replacement_started=true
-    openshell sandbox stop "$sandbox"
-    openshell sandbox delete "$sandbox"
-    create
-else
-    # Explicit recovery never replaces the verified archive with a partial VM.
-    replacement_started=true
-    names=$(openshell sandbox list --names)
-    if grep -Fxq -- "$sandbox" <<<"$names"; then
-        details=$(openshell sandbox get "$sandbox" --output json)
-        current_id=$(jq -er '.id | select(length > 0)' <<<"$details")
-        if [[ $current_id == "$original_id" ]]; then
-            openshell sandbox stop "$sandbox"
-            openshell sandbox delete "$sandbox"
-            create
-        else
-            openshell sandbox stop "$sandbox"
-            openshell sandbox start "$sandbox"
+echo "Saving /sandbox..."
+# Quiesce user processes in-guest (avoiding a full VM stop/start), then stream
+# /sandbox minus caches and build outputs that rebuilds/clients regenerate:
+# every "build" and ".gradle" directory beside a Gradle script, Kotlin/Native
+# and Android caches, Gradle runtime caches/logs, and Claude Desktop's remote server.
+# The lock holds off the JVM trust refresh that runs at boot (see openshell-java-trust).
+# shellcheck disable=SC2016 # Expanded by the guest shell.
+remote /bin/bash -ec '
+    exec 8>/tmp/openshell-java-trust.lock
+    flock 8
+
+    quiesce() {
+        local sig=$1 p pid cmd found=0
+        for p in /proc/[0-9]*; do
+            pid=${p#/proc/}
+            (( pid != 1 && pid != $$ && pid != PPID )) || continue
+            [[ -r $p/cmdline ]] || continue
+            cmd=$(tr "\0" " " <"$p/cmdline" 2>/dev/null) || continue
+            case $cmd in
+                ""|"/bin/sleep infinity "*|*/.openshell-bootstrap/*|*openshell-java-trust*) continue ;;
+            esac
+            if kill "-$sig" "$pid" 2>/dev/null; then
+                found=1
+            fi
+        done
+        return "$found"
+    }
+    if ! quiesce TERM; then
+        sleep 0.2
+        if ! quiesce KILL; then
+            sleep 0.05
         fi
-    else
-        create
     fi
-fi
 
-echo 'Restoring and verifying /sandbox...'
-# Plain SSH exec also has OpenShell's 4 MiB pending-input limit. The dedicated
-# upload protocol waits for consumption instead. Stage on disk, not /tmp (RAM).
-# Coreutils applets can live in /bin or /usr/bin, depending on the distro.
-remote_stage=$(remote /bin/bash -ec 'command -p mktemp -d /sandbox/.openshell-restore.XXXXXX')
-[[ $remote_stage =~ ^/sandbox/\.openshell-restore\.[a-zA-Z0-9]+$ ]]
-openshell sandbox upload "$sandbox" "$backup" "$remote_stage/" --no-git-ignore
-remote_archive="$remote_stage/sandbox.tar.gz"
-echo 'Checking uploaded archive checksum...'
-read -r expected_hash _ <"$backup_dir/sandbox.tar.gz.sha256"
-# The archive argument expands in the guest.
-# shellcheck disable=SC2016
-actual_hash=$(remote /bin/bash -ec 'command -p sha256sum "$1"' checksum "$remote_archive")
-[[ ${actual_hash%% *} == "$expected_hash" ]] || {
-    echo 'Uploaded archive checksum mismatch.' >&2; exit 1;
-}
-# The archive path is a guest-side argument.
-# shellcheck disable=SC2016
-remote "${restore_lock[@]}" /bin/bash -ec '
-    echo "Extracting /sandbox..."
-    /bin/tar --extract --gzip --preserve-permissions --no-same-owner --file="$1" --directory=/sandbox
-    echo "Comparing restored files against the backup..."
-    /bin/tar --compare --gzip --file="$1" --directory=/sandbox
-' restore "$remote_archive"
-if (( ${#restore_lock[@]} )); then
-    remote /usr/local/bin/openshell-java-trust
-fi
-remote /bin/rm -rf -- "$remote_stage"
-remote_stage=
+    cd /sandbox
+    find . \( -path ./.cache -o -path ./.konan -o -path ./.gradle \
+        -o -name .git -o -name build \) -prune \
+        -o \( -name "build.gradle*" -o -name "settings.gradle*" \) -type f -print |
+        awk '\''{ sub(/\/[^\/]*$/, ""); if (!seen[$0]++) { print $0 "/build"; if ($0 != ".") print $0 "/.gradle" } }'\'' \
+        >/tmp/openshell-recreate.exclude
+    exec tar --no-wildcards -cf - -X /tmp/openshell-recreate.exclude "$@" .
+' save \
+    --exclude=./.openshell-restore.tar \
+    --exclude=./.cache \
+    --exclude=./.konan \
+    --exclude=./.gradle/caches \
+    --exclude=./.gradle/wrapper \
+    --exclude=./.gradle/daemon \
+    --exclude=./.gradle/native \
+    --exclude=./.gradle/.tmp \
+    --exclude=./.android/cache \
+    --exclude=./.claude/remote/ccd-cli \
+    --exclude=./.claude/remote/srv \
+    >"$archive"
 
-# Publish the connection only after successful restoration and comparison.
-ssh_temporary=$(mktemp "${ssh_config}.XXXXXX")
-"$script_dir/ssh-config.sh" render "$sandbox" "$harness" >"$ssh_temporary"
-mv -- "$ssh_temporary" "$ssh_config"
-ssh_temporary=
-rm -f -- "$ssh_before" "$pending" "$plan"
-printf '\n%s is ready. Last /sandbox backup: %s\n' "$sandbox" "$backup"
+echo "Replacing $sandbox from $image..."
+replaced=true
+openshell sandbox delete "$sandbox"
+openshell sandbox create --name "$sandbox" --from "$image" --policy "$policy" \
+    "${providers[@]/#/--provider=}" "$@"
+
+echo 'Restoring /sandbox...'
+# Exec and SSH input is capped at 4 MiB, so the archive goes through upload.
+# Stage in guest /tmp (tmpfs) when < 1 GiB to avoid overlay disk churn.
+expected_cksum=$(cksum <"$archive")
+archive_size=${expected_cksum#* }
+staged=/tmp/.openshell-restore.tar
+(( archive_size < 1073741824 )) || staged=/sandbox/.openshell-restore.tar
+openshell sandbox upload "$sandbox" "$archive" "$staged" --no-git-ignore
+
+# GNU tar accepts an archive cut at a file boundary, so compare size and CRC first.
+# shellcheck disable=SC2016 # Expanded by the guest shell.
+remote /bin/bash -ec '
+    staged=$1 expected=$2
+    trap '\''rm -f -- "$staged"'\'' EXIT
+    [ "$(cksum <"$staged")" = "$expected" ] || { echo "The uploaded archive does not match." >&2; exit 1; }
+    flock /tmp/openshell-java-trust.lock tar --no-same-owner -xpf "$staged" -C /sandbox
+    rm -f -- "$staged"
+    if [ -x /usr/local/bin/openshell-java-trust ] &&
+        { [ ! -f /tmp/openshell-java-trust/cacerts ] || [ -d /sandbox/.local/jdks ]; }; then
+        /usr/local/bin/openshell-java-trust
+    fi
+' restore "$staged" "$expected_cksum"
+
+"$script_dir/ssh-config.sh" publish "$sandbox" "$ssh_config" "$harness"
+printf '\n%s is ready.\n' "$sandbox"

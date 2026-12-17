@@ -45,8 +45,9 @@ policy="$(STATE)/policy/$$HARNESS-$$TOOLCHAIN.yaml"
 )
 endef
 
+# Shared by make create and make recreate.
 define create_flags
-create_flags=(--label "harness=$$HARNESS" --label "toolchain=$$TOOLCHAIN")
+create_flags=(--approval-mode manual --no-auto-providers --label "harness=$$HARNESS" --label "toolchain=$$TOOLCHAIN")
 if [[ $$TOOLCHAIN == android ]]; then
     create_flags+=(--env ANDROID_HOME=/opt/android-sdk --env ANDROID_USER_HOME=/sandbox/.android)
 fi
@@ -106,7 +107,7 @@ provider-init:
 	OPENROUTER_API_KEY="$$api_key" openshell provider create --name "$$PROVIDER" --type openrouter --from-existing
 
 # Sandbox management
-sandbox_commands := build create ssh-config restart-all recreate recreate-all restore list
+sandbox_commands := build create ssh-config restart-all recreate recreate-all list
 
 build.options := HARNESS TOOLCHAIN IMAGE
 build:
@@ -140,9 +141,8 @@ create:
 	fi
 	$(create_flags)
 	$(prepare_policy)
-	"$(ROOT)/scripts/ssh-config.sh" check "$$SANDBOX"
 	openshell sandbox create --name "$$SANDBOX" --from "$$IMAGE" --policy "$$policy" \
-		--approval-mode manual --no-auto-providers "$${provider_flags[@]}" "$${create_flags[@]}"
+		"$${provider_flags[@]}" "$${create_flags[@]}"
 	if uses_jvm "$$TOOLCHAIN"; then
 	    openshell sandbox exec "$$SANDBOX" --no-tty --no-login-shell -- /usr/local/bin/openshell-java-trust
 	fi
@@ -175,20 +175,18 @@ restart-all:
 	fi
 
 recreate.options := HARNESS TOOLCHAIN SANDBOX IMAGE
-restore.options := HARNESS TOOLCHAIN SANDBOX:pending IMAGE
-recreate restore:
+recreate:
 	@$(options)
 	$(prepare_policy)
 	$(create_flags)
-	"$(ROOT)/scripts/recreate.sh" "$@" "$$SANDBOX" "$$IMAGE" "$$policy" \
-		"$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$$TOOLCHAIN" "$${create_flags[@]}"
+	"$(ROOT)/scripts/recreate.sh" "$$SANDBOX" "$$IMAGE" "$$policy" \
+		"$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$${create_flags[@]}"
 
 recreate-all.help := Runs make recreate on every labeled sandbox with its own default image, one at a time, stopping at the first failure.
 recreate-all:
 	@source "$(ROOT)/scripts/make-options.sh"
 	source "$(ROOT)/scripts/toolchains.sh"
 	listing=$$(list_sandboxes)
-	pending=$$(pending_sandboxes)
 	plan=()
 	problems=()
 	while IFS=$$'\x1f' read -r SANDBOX phase HARNESS TOOLCHAIN; do
@@ -198,9 +196,7 @@ recreate-all:
 	        continue
 	    fi
 	    IMAGE="localhost/openshell-$$HARNESS:$$TOOLCHAIN"
-	    if grep -Fxq -- "$$SANDBOX" <<<"$$pending"; then
-	        problems+=("$$SANDBOX has an interrupted migration. Run make restore SANDBOX=$$SANDBOX first.")
-	    elif ! podman image exists "$$IMAGE"; then
+	    if ! podman image exists "$$IMAGE"; then
 	        problems+=("$$SANDBOX needs $$IMAGE. Run make build HARNESS=$$HARNESS TOOLCHAIN=$$TOOLCHAIN first.")
 	    fi
 	    plan+=("$$SANDBOX"$$'\x1f'"$$phase"$$'\x1f'"$$HARNESS"$$'\x1f'"$$TOOLCHAIN"$$'\x1f'"$$IMAGE")
@@ -228,8 +224,8 @@ recreate-all:
 	    printf '\n[%d/%d] Recreating %s...\n' "$$((index + 1))" "$${#plan[@]}" "$$SANDBOX"
 	    $(prepare_policy)
 	    $(create_flags)
-	    if ! "$(ROOT)/scripts/recreate.sh" recreate "$$SANDBOX" "$$IMAGE" "$$policy" \
-	        "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$$TOOLCHAIN" "$${create_flags[@]}"; then
+	    if ! "$(ROOT)/scripts/recreate.sh" "$$SANDBOX" "$$IMAGE" "$$policy" \
+	        "$(STATE)/ssh/$$SANDBOX.conf" "$$HARNESS" "$${create_flags[@]}"; then
 	        remaining=()
 	        for row in "$${plan[@]:index + 1}"; do
 	            remaining+=("$${row%%$$'\x1f'*}")

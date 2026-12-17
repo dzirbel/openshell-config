@@ -33,19 +33,6 @@ PROXY
     '
 }
 
-# The migration uses render under its own lock and publishes only after verification.
-if [[ $action == render ]]; then
-    render "${3:-}"
-    exit
-fi
-
-backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell/recreate/$sandbox"
-if [[ -f $backup_dir/incomplete ]]; then
-    printf 'An interrupted migration exists for %s. Use make restore.\n' "$sandbox" >&2
-    exit 1
-fi
-[[ $action != check ]] || exit 0
-
 config=${3:?Missing SSH config path}
 case $action in
     publish)

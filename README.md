@@ -38,10 +38,10 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 - `make build`: builds an OCI image with `podman` with the given `HARNESS` and `TOOLCHAIN`
 - `make create`: creates an OpenShell sandbox from the `make build` image with the given `HARNESS` and `TOOLCHAIN` options (and optional `SANDBOX` name, default `$HARNESS-dev`) and publishes its SSH configuration
 - `make ssh-config`: regenerates a sandbox's SSH configuration file from `openshell` into `.openshell/ssh/<sandbox>.conf` (in this directory)
-- `make recreate`: recreate the given `SANDBOX` (with `HARNESS` and `TOOLCHAIN` specifications), preserving its `/sandbox` directory; mainly used to apply new VM configuration options
+- `make recreate`: recreate the given `SANDBOX` (with `HARNESS` and `TOOLCHAIN` specifications), preserving its `/sandbox` directory; mainly used to apply new VM configuration options or update harnesses/dependencies
     - Providers are reattached and the SSH entry is regenerated as well
     - Applies the OpenShell policy built from the repository, overriding any live approvals of the sandbox
-- `make restore`: resumes an interrupted `make recreate` with the same `/sandbox` backup
+    - Excludes common build/cache directories like `~/.cache`
 - `make list`: list sandboxes; `openshell sandbox list` alias
 - `podman images`: list built OCI images; may be removed with `podman image prune -a` after `make create`
 - `openshell sandbox get NAME`: show sandbox details
@@ -135,8 +135,7 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
 
 ## TODOs
 
-- Consider removing Make `restore`, `list`, `policy`, `policy-check`, `attach`, `detach`
+- Consider removing Make `list`, `policy`, `policy-check`, `attach`, `detach`
 - `make check` or similar to run tests, verify dependencies are installed, etc.
 - Combine/simplify `make serve` and `make forward`?
 - Diff of live vs. repo policies
-- Saving /sandbox is VERY slow (minutes)

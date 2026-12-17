@@ -77,10 +77,11 @@ check_dependencies() {
         'podman:make build'
         'jq:OpenShell JSON output'
         'curl:scripts/install-openshell.sh'
-        'tar:make recreate backups'
-        'gzip:make recreate backups'
+        'tar:scripts/install-openshell.sh'
+        'gzip:scripts/install-openshell.sh'
         'flock:make recreate locking'
-        'sha256sum:backup and upload checksums'
+        'cksum:make recreate archive checks'
+        'sha256sum:sandbox Git and install checksums'
         'timeout:gateway checks'
     )
     for entry in "${tools[@]}"; do

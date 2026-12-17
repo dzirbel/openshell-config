@@ -10,8 +10,8 @@ keytool=$(readlink -e /usr/bin/keytool)
 system_security=${keytool%/bin/keytool}/lib/security
 run_keytool=(env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS -u _JAVA_OPTIONS "$keytool")
 
-# Share this lock with workspace restoration so its archive comparison sees
-# the original files, even when the startup command runs concurrently.
+# make recreate copies /sandbox under this lock, so the startup command never
+# rewrites a JDK store mid-copy or reads a partially restored JDK.
 exec 9>/tmp/openshell-java-trust.lock
 flock 9
 mkdir -p -- "$runtime_dir"

@@ -163,15 +163,6 @@ choose_listed_option() {
     choose_option "$name" "$default" custom "${choices[@]}"
 }
 
-pending_sandboxes() {
-    local marker
-    for marker in "${XDG_STATE_HOME:-$HOME/.local/state}"/openshell/recreate/*/incomplete; do
-        [[ -f $marker ]] || continue
-        marker=${marker%/incomplete}
-        printf '%s\n' "${marker##*/}"
-    done
-}
-
 # Print each sandbox's name, phase, harness label and toolchain label.
 # Fields are separated by US (\x1f), which keeps empty labels in place for read.
 list_sandboxes() {
@@ -208,7 +199,6 @@ resolve_options() {
                 ;;
             SANDBOX) choose_listed_option SANDBOX "${HARNESS:-codex}-dev" openshell sandbox list --names ;;
             SANDBOX:new) choose_option SANDBOX "$HARNESS-dev" custom ;;
-            SANDBOX:pending) choose_listed_option SANDBOX "$HARNESS-dev" pending_sandboxes ;;
             WORKDIR) choose_option WORKDIR '' custom ;;
             IMAGE) choose_option IMAGE "localhost/openshell-$HARNESS:$TOOLCHAIN" custom ;;
             PROVIDER) choose_listed_option PROVIDER openrouter openshell provider list --names ;;
