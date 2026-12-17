@@ -82,7 +82,11 @@ help:
 	echo 'HARNESS, WORKDIR, and PORT are required when not using an interactive terminal.'
 
 # One-time setup
-setup_commands := provider-init
+setup_commands := install provider-init
+
+install.help := Checks dependencies, then offers the SSH include, Git aliases, and Sublime Merge menus, asking before each change.
+install:
+	@OPENSHELL_VERSION='$(OPENSHELL_VERSION)' "$(ROOT)/scripts/install.sh"
 
 provider-init.options := PROVIDER:new
 provider-init.help := Uses OPENROUTER_API_KEY from the environment or prompts for it without echo in a terminal.
