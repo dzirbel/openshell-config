@@ -3,6 +3,8 @@
       - path: /usr/local/bin/claude
       # Claude Desktop manages its own remote binary.
       - path: /sandbox/.local/share/claude/versions/*
+      # Claude Desktop's SSH server runs a versioned CLI; * matches one segment.
+      - path: /sandbox/.claude/remote/ccd-cli/*
     endpoints:
       - {host: api.anthropic.com, port: 443, protocol: rest, enforcement: enforce, access: read-write}
       - {host: claude.ai, port: 443, protocol: rest, enforcement: enforce, access: read-write}

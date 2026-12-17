@@ -1,0 +1,7 @@
+[
+  {
+    "caption": "Force push $branch to all sandboxes",
+    "command": "git",
+    "args": { "argv": ["sandbox-push", "$branch"] }
+  }
+]
