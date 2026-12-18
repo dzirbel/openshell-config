@@ -28,6 +28,7 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
         - `git config --global alias.sandbox-checkout '!"'"$(pwd -P)"'/scripts/sandbox-checkout.sh"'`: `git sandbox-checkout` creates a named git remote for a repository within a sandbox
         - `git config --global alias.sandbox-rebase '!"'"$(pwd -P)"'/scripts/sandbox-rebase.sh"'`: `git sandbox-rebase` rebases a given remote branch on top of the local `master` and pushes it with a lease; conflicts are resolved in a temporary local worktree
         - `git config --global alias.sandbox-push '!"'"$(pwd -P)"'/scripts/sandbox-push.sh"'`: `git sandbox-push` pushes (forced with lease) the current branch or a given branch to all `sandbox-*` remotes
+        - `git config --global alias.sandbox-switch '!"'"$(pwd -P)"'/scripts/sandbox-switch.sh"'`: `git sandbox-switch` checks out a branch in the sandbox, to move an agent to it (and allow deleting old branches)
     - Copy Sublime Merge configuration:
         - `mkdir -p "$HOME/.config/sublime-merge/Packages/User"`
         - `cp -i -- 'sublime-merge/Remote Branch.sublime-menu' "$HOME/.config/sublime-merge/Packages/User/"`
@@ -82,6 +83,7 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
     - pull sandbox state into a local worktree for review via e.g. `git worktree add --no-track -b <branch> ../my-project-review sandbox-<sandbox>/<branch>`
 - `git sandbox-push`: push the current branch to all sandboxes, usually to bring in new changes to `master`
 - `git sandbox-rebase`: rebase a sandbox branch on top of the local `master`, to update in-flight agent work
+- `git sandbox-switch`: check out a branch in the sandbox, to update in-flight agent work and switch off of finished/abandoned branches
 
 ## Support
 

@@ -277,7 +277,7 @@ setup_git_aliases() {
 
     local name value current
     local -a pending=()
-    for name in sandbox-checkout sandbox-rebase sandbox-push; do
+    for name in sandbox-checkout sandbox-rebase sandbox-push sandbox-switch; do
         value="!\"$root/scripts/$name.sh\""
         current=$(git config --global --get "alias.$name" 2>/dev/null) || current=
         if [[ $current == "$value" ]]; then
@@ -311,7 +311,7 @@ setup_sublime_merge() {
         skip 'Sublime Merge not found (no smerge command or configuration directory).'
         return
     fi
-    have python3 || info 'python3 not found; the "Force push from local branch" menu item needs it.'
+    have python3 || info 'python3 not found; the "Sandbox: force push" and "Sandbox: delete" menu items need it.'
 
     local dir=$base/Packages/User source name destination
     local -a pending=()

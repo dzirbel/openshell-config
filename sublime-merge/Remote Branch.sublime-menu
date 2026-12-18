@@ -1,17 +1,27 @@
 [
   {
-    "caption": "Squash into current branch",
+    "caption": "Sandbox: squash $branch into current branch",
     "command": "git",
     "args": { "argv": ["merge", "--squash", "$ref"] }
   },
   {
-    "caption": "Rebase onto local master and push",
+    "caption": "Sandbox: rebase $branch onto local master and push",
     "command": "git",
     "args": { "argv": ["sandbox-rebase", "$ref", "master"] }
   },
   {
-    "caption": "Force push $branch from local branch",
+    "caption": "Sandbox: check out $branch",
+    "command": "git",
+    "args": { "argv": ["sandbox-switch", "$ref"] }
+  },
+  {
+    "caption": "Sandbox: force push $branch from local branch",
     "command": "git",
     "args": { "argv": ["-c","alias.force-branch=!python3 -c 'import subprocess, sys; remote, _, branch = sys.argv[1].removeprefix(\"refs/remotes/\").partition(\"/\"); (remote.startswith(\"sandbox-\") and branch) or sys.exit(\"Select a sandbox branch.\"); sys.exit(subprocess.call([\"git\", \"push\", \"--no-follow-tags\", \"--recurse-submodules=no\", remote, f\"+refs/heads/{branch}:refs/heads/{branch}\"]))'","force-branch","$ref"] }
+  },
+  {
+    "caption": "Sandbox: delete $branch",
+    "command": "git",
+    "args": { "argv": ["-c", "alias.delete-sandbox-branch=!python3 -c 'import subprocess, sys; remote, _, branch = sys.argv[1].removeprefix(\"refs/remotes/\").partition(\"/\"); (remote.startswith(\"sandbox-\") and branch and branch != \"HEAD\") or sys.exit(\"Select a sandbox branch.\"); sys.exit(subprocess.call([\"git\", \"push\", \"--no-follow-tags\", \"--recurse-submodules=no\", f\"--force-with-lease=refs/heads/{branch}:refs/remotes/{remote}/{branch}\", remote, f\":refs/heads/{branch}\"]))'", "delete-sandbox-branch", "$ref"] }
   }
 ]

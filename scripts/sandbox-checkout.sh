@@ -90,7 +90,6 @@ guest /bin/bash -euc '
     git -C "$1/checkout" remote remove origin
     git -C "$1/checkout" config receive.denyCurrentBranch updateInstead
     git -C "$1/checkout" config receive.denyNonFastForwards false
-    git -C "$1/checkout" config receive.denyDeletes true
 ' bash "$stage" "${checksum%% *}" "$branch"
 
 # Confirm the same SSH route ordinary host Git commands will use before publishing.
