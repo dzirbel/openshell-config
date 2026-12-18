@@ -31,7 +31,7 @@ refresh_store() {
         return
     fi
 
-    printf 'Refreshing the OpenShell CA in %s\n' "$target"
+    printf 'Updating OpenShell CA in %s\n' "$target"
     temporary=$(mktemp "${target}.XXXXXX")
     cp -- "$source" "$temporary"
     if "${run_keytool[@]}" -exportcert -alias "$alias" -keystore "$temporary" -storepass changeit >/dev/null 2>&1; then
@@ -46,16 +46,14 @@ refresh_store() {
     temporary=
 }
 
-# JSSE looks for jssecacerts before cacerts. The image links the former to
-# the runtime store, leaving the packaged CA roots and Java binaries intact.
+# JSSE prefers jssecacerts over cacerts; the image symlinks it to the runtime store.
 if [[ -L $system_security/jssecacerts && $(readlink -- "$system_security/jssecacerts") == "$runtime_store" ]]; then
     refresh_store "$system_security/cacerts" "$runtime_store"
 else
-    echo 'Rebuild the toolchain image to enable automatic OpenShell CA trust for its JDK.' >&2
+    echo 'Warning: jssecacerts symlink missing; rebuild the image to trust the OpenShell CA automatically.' >&2
 fi
 
-# Gradle can launch the restored toolchains directly, including in workers
-# that strip JAVA_TOOL_OPTIONS. Refresh the store each JDK actually loads.
+# Also update any Gradle-managed JDKs under /sandbox/.local/jdks (workers may strip JAVA_TOOL_OPTIONS).
 for jdk in /sandbox/.local/jdks/*; do
     [[ -x $jdk/bin/java ]] || continue
     store=$jdk/lib/security/jssecacerts
@@ -65,7 +63,7 @@ for jdk in /sandbox/.local/jdks/*; do
         /sandbox/.local/jdks/*) refresh_store "$store" "$store" ;;
         "$runtime_store") ;;
         *)
-            printf 'Cannot refresh the Java trust store for %s at %s\n' "$jdk" "$store" >&2
+            printf 'Refusing to modify trust store outside /sandbox/.local/jdks: %s (%s)\n' "$store" "$jdk" >&2
             exit 1
             ;;
     esac

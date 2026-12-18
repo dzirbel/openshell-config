@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the VM, keeping /sandbox and the existing sandbox name/SSH alias.
-# /sandbox, minus caches, crosses over as one uncompressed tar in host tmpfs;
+# Streams /sandbox (minus caches) through an uncompressed tar in host tmpfs;
 # gzip in the guest was several times slower than the transfer.
 set -euo pipefail
 umask 077
@@ -11,7 +11,7 @@ policy=${3:?Missing policy path}
 ssh_config=${4:?Missing SSH configuration path}
 harness=${5:?Missing harness}
 shift 5
-[[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 2
+[[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { printf 'Invalid sandbox name: %s\n' "$sandbox" >&2; exit 2; }
 script_dir=$(dirname -- "${BASH_SOURCE[0]}")
 
 lock_dir="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/openshell"
@@ -33,7 +33,7 @@ on_exit() {
             [[ -z $ssh_original ]] || printf '%s\n' "$ssh_original" >"$ssh_config"
             printf '%s was not replaced.\n' "$sandbox" >&2
         else
-            printf '\n%s recreation failed after deleting the old sandbox.\n' "$sandbox" >&2
+            printf '\nFailed to recreate %s after deleting the old sandbox.\n' "$sandbox" >&2
         fi
     fi
     exit "$status"
@@ -56,13 +56,13 @@ read_providers() {
     done
 }
 
-# Validate the inputs before interrupting the existing VM.
+# Validate inputs before touching the running sandbox.
 podman image inspect "$image" >/dev/null
 openshell policy lint "$policy" >/dev/null
 details=$(openshell sandbox get "$sandbox" --output json)
 labeled=$(jq -r '.labels.harness // empty' <<<"$details")
 if [[ -n $labeled && $labeled != "$harness" ]]; then
-    printf '%s uses %s. Create a fresh sandbox to switch harnesses.\n' "$sandbox" "$labeled" >&2
+    printf '%s is labeled for %s, not %s; create a new sandbox to switch harnesses.\n' "$sandbox" "$labeled" "$harness" >&2
     exit 1
 fi
 phase=$(jq -r '.phase // empty' <<<"$details")
@@ -70,7 +70,7 @@ providers_out=$(read_providers)
 providers=()
 [[ -z $providers_out ]] || mapfile -t providers <<<"$providers_out"
 
-# Stop GUI auto-reconnections from launching writers until /sandbox is restored.
+# Block SSH reconnects while /sandbox is being migrated.
 if [[ -f $ssh_config ]]; then
     ssh_original=$(<"$ssh_config")
     sed -i -E 's/^([[:space:]]*ProxyCommand[[:space:]]).*/\1false/' "$ssh_config"
@@ -91,9 +91,9 @@ esac
 
 echo "Saving /sandbox..."
 # Quiesce user processes in-guest (avoiding a full VM stop/start), then stream
-# /sandbox minus caches and build outputs that rebuilds/clients regenerate:
-# every "build" and ".gradle" directory beside a Gradle script, Kotlin/Native
-# and Android caches, Gradle runtime caches/logs, and Claude Desktop's remote server.
+# /sandbox minus regenerable caches and build outputs: every "build" and
+# ".gradle" directory beside a Gradle script, Kotlin/Native and Android caches,
+# Gradle runtime caches/logs, and Claude Desktop's remote server.
 # The lock holds off the JVM trust refresh that runs at boot (see openshell-java-trust).
 # shellcheck disable=SC2016 # Expanded by the guest shell.
 remote /bin/bash -ec '
@@ -144,7 +144,7 @@ remote /bin/bash -ec '
     --exclude=./.claude/remote/srv \
     >"$archive"
 
-echo "Replacing $sandbox from $image..."
+echo "Recreating $sandbox from $image..."
 replaced=true
 openshell sandbox delete "$sandbox"
 openshell sandbox create --name "$sandbox" --from "$image" --policy "$policy" \
@@ -164,7 +164,7 @@ openshell sandbox upload "$sandbox" "$archive" "$staged" --no-git-ignore
 remote /bin/bash -ec '
     staged=$1 expected=$2
     trap '\''rm -f -- "$staged"'\'' EXIT
-    [ "$(cksum <"$staged")" = "$expected" ] || { echo "The uploaded archive does not match." >&2; exit 1; }
+    [ "$(cksum <"$staged")" = "$expected" ] || { echo "Uploaded archive checksum mismatch." >&2; exit 1; }
     flock /tmp/openshell-java-trust.lock tar --no-same-owner -xpf "$staged" -C /sandbox
     rm -f -- "$staged"
     if [ -x /usr/local/bin/openshell-java-trust ] &&

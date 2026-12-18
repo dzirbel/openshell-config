@@ -13,6 +13,6 @@ network_policies:
     binaries:
       - path: /usr/libexec/git-core/git-remote-http
     endpoints:
-      # Match the inspection protocol used by the JVM Gradle release rule.
+      # Match protocol: rest used by the JVM Gradle rule on github.com.
       - {host: github.com, port: 443, protocol: rest, enforcement: enforce, access: read-write}
 

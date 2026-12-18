@@ -13,8 +13,9 @@ gateway using the VM driver and the same user's local Podman image store.
   Inspect the live base policy before replacing it. Keep grants narrow and use
   disposable VMs for lifecycle tests. Run Bash syntax checks, ShellCheck, Make
   dry runs, and `make policy-check` for local validation.
-- [scripts/recreate.sh](scripts/recreate.sh) streams /sandbox (minus caches
-  rebuilds or clients regenerate) to a private host temp archive before
-  replacing a VM. Keep the archive opaque on the host, send it with
-  `openshell sandbox upload` (exec and SSH input is capped at 4 MiB), and check
-  it after upload, since tar accepts an archive cut at a file boundary.
+- [scripts/recreate.sh](scripts/recreate.sh) streams `/sandbox` (minus
+  regenerable caches and build outputs) to a private temp archive on the host
+  before replacing a VM. Never extract the archive on the host; upload it with
+  `openshell sandbox upload` (exec and SSH input is capped at 4 MiB) and verify
+  its checksum afterwards, since tar accepts archives truncated at a file
+  boundary.

@@ -6,8 +6,8 @@ usage() {
     cat <<'HELP'
 Usage: git sandbox-checkout SANDBOX [BRANCH [WORKDIR]]
 
-Seed a new checkout from a local branch and add the sandbox as a Git remote.
-BRANCH defaults to the current branch. WORKDIR defaults to /sandbox/project/<repo>.
+Clone a local branch into SANDBOX and add it as a sandbox-<SANDBOX> remote.
+BRANCH defaults to the current branch; WORKDIR defaults to /sandbox/project/<repo>.
 HELP
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -15,7 +15,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 [[ ${1:-} != -h && ${1:-} != --help ]] || { usage; exit 0; }
 (( $# >= 1 && $# <= 3 )) || { usage >&2; exit 2; }
 sandbox=$1
-[[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail 'Invalid sandbox name.'
+[[ $sandbox =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "Invalid sandbox name: $sandbox"
 remote_name="sandbox-$sandbox"
 if git remote get-url "$remote_name" >/dev/null 2>&1; then
     fail "Remote $remote_name already exists. Use git fetch or git push to update it."
@@ -25,17 +25,16 @@ root=$(git rev-parse --show-toplevel)
 branch=${2:-$(git branch --show-current)}
 ref="refs/heads/$branch"
 if ! git show-ref --verify --quiet "$ref"; then
-    fail 'Choose an existing local branch with at least one commit.'
+    fail "Branch not found (or has no commits): ${branch:-HEAD}"
 fi
 workdir=${3:-/sandbox/project/${root##*/}}
 workdir=${workdir%/}
 name=${workdir##*/}
 [[ $workdir == /sandbox/* && $workdir != *$'\n'* && $workdir != *$'\r'* &&
-   -n $name && $name != . && $name != .. ]] || fail 'WORKDIR must name a new directory inside /sandbox.'
+   -n $name && $name != . && $name != .. ]] || fail "WORKDIR must be a path inside /sandbox: $workdir"
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 config="$repo_dir/.openshell/ssh/$sandbox.conf"
-"$repo_dir/scripts/ssh-config.sh" check "$sandbox"
 if [[ ! -r $config ]]; then
     "$repo_dir/scripts/ssh-config.sh" publish "$sandbox" "$config"
 fi
@@ -51,14 +50,14 @@ stage=
 cleanup() {
     rm -rf -- "$temporary"
     if [[ -n $stage ]] && ! guest /bin/rm -rf -- "$stage"; then
-        printf 'Could not remove sandbox staging directory %s\n' "$stage" >&2
+        printf 'Warning: failed to remove staging directory %s in %s\n' "$stage" "$sandbox" >&2
     fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Stage on the destination filesystem and publish without replacing an existing checkout.
+# Stage on the same filesystem so the final mv is atomic and won't overwrite an existing checkout.
 # shellcheck disable=SC2016
 stage_path=$(guest /bin/bash -euc '
     parent=$(realpath -m -- "${1%/*}")
@@ -71,7 +70,7 @@ stage_path=$(guest /bin/bash -euc '
     mktemp -d -- "$parent/.openshell-checkout.XXXXXX"
 ' bash "$workdir")
 [[ $stage_path == /sandbox/* && ${stage_path##*/} =~ ^\.openshell-checkout\.[a-zA-Z0-9]{6}$ ]] ||
-    fail 'Unexpected sandbox staging path.'
+    fail "Unexpected staging path: $stage_path"
 stage=$stage_path
 workdir="${stage%/*}/$name"
 
@@ -92,9 +91,9 @@ guest /bin/bash -euc '
     git -C "$1/checkout" config receive.denyNonFastForwards false
 ' bash "$stage" "${checksum%% *}" "$branch"
 
-# Confirm the same SSH route ordinary host Git commands will use before publishing.
+# Verify SSH access before moving the checkout into place.
 if ! git ls-remote --exit-code "$host:$stage/checkout" "$ref" >/dev/null; then
-    fail "Git could not reach $host. Check your SSH Include for $repo_dir/.openshell/ssh/*.conf."
+    fail "Could not reach $host over SSH; check the Include line in ~/.ssh/config for $repo_dir/.openshell/ssh/*.conf"
 fi
 
 url="$host:$workdir"
@@ -105,8 +104,8 @@ guest /bin/bash -euc '
 ' bash "$stage/checkout" "$workdir"
 
 if ! git remote add --no-tags "$remote_name" "$url"; then
-    printf 'Checkout created. To register it under an available remote name, run:\n  git remote add --no-tags %q %q\n' \
+    printf 'Checkout created, but failed to add remote. Run:\n  git remote add --no-tags %q %q\n' \
         "$remote_name" "$url" >&2
     exit 1
 fi
-printf 'Checked out %s at %s. To fetch its branches:\n  git fetch %q\n' "$branch" "$url" "$remote_name"
+printf 'Checked out %s at %s; fetch with:\n  git fetch %q\n' "$branch" "$url" "$remote_name"

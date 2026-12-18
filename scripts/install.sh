@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Local client setup for make install. Dependency checks only report. Each
-# setup step shows its changes first and makes them only after confirmation.
+# Host setup for make install: checks dependencies, then prompts before each change.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -15,7 +14,8 @@ fi
 failures=0
 warnings=0
 temporary=
-trap '[[ -z $temporary ]] || rm -f -- "$temporary"' EXIT
+previous_dropin=
+trap '[[ -z $temporary ]] || rm -f -- "$temporary"; [[ -z $previous_dropin ]] || rm -f -- "$previous_dropin"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -29,44 +29,45 @@ skip() { line '' skip "$*"; }
 plan() { line "$bold" "$1" "$2"; }
 detail() { printf '          %s\n' "$@"; }
 have() { command -v "$1" >/dev/null 2>&1; }
+plural() { (( $1 == 1 )) && printf '%s' "$2" || printf '%s' "$3"; }
 
-# Without a terminal nothing is changed; the planned changes are still listed.
+# In non-interactive mode, list planned changes without applying them.
 confirm() {
     local answer
     if [[ ! -t 0 ]]; then
-        skip 'No terminal to confirm; run make install interactively to apply.'
+        skip 'Non-interactive shell; re-run interactively to apply'
         return 1
     fi
-    # Enter accepts; end of input (Ctrl-D) declines.
+    # Enter accepts; EOF (Ctrl-D) declines.
     IFS= read -r -p "  $1 [Y/n] " answer || { printf '\n'; return 1; }
     case $answer in
         '' | [yY] | [yY][eE][sS]) return 0 ;;
-        *) skip 'Left unchanged.'; return 1 ;;
+        *) skip 'Skipped'; return 1 ;;
     esac
 }
 
 check_dependencies() {
-    section 'Dependencies (checked only; install or fix these yourself)'
+    section 'Dependencies'
 
     local platform
     platform="$(uname -s) $(uname -m)"
     if [[ $platform == 'Linux x86_64' ]]; then
         ok 'Linux x86-64'
     else
-        fail "Sandbox targets expect Linux x86-64, found $platform."
+        fail "Expected Linux x86-64, found $platform"
     fi
 
     if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
         ok "Bash $BASH_VERSION"
     else
-        fail "Bash 4.4 or newer is required, found $BASH_VERSION."
+        fail "Need Bash 4.4+, found $BASH_VERSION"
     fi
 
     local make_version
     if make_version=$(make --version 2>/dev/null) && [[ $make_version == 'GNU Make '* ]]; then
         ok "${make_version%%$'\n'*}"
     else
-        fail 'GNU Make not found.'
+        fail 'GNU Make not found'
     fi
 
     local entry tool
@@ -89,20 +90,20 @@ check_dependencies() {
         if have "$tool"; then
             found+=("$tool")
         else
-            fail "$tool not found (needed for ${entry#*:})."
+            fail "$tool not found (needed for ${entry#*:})"
         fi
     done
     (( ${#found[@]} == 0 )) || ok "Found ${found[*]}"
-    have shellcheck || info 'shellcheck not found (optional, for local script checks).'
+    have shellcheck || info 'shellcheck not found (optional, for local script checks)'
 
     if have podman; then
         local rootless
         if ! rootless=$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null); then
-            fail 'podman info failed; check the Podman installation.'
+            fail 'podman info failed'
         elif [[ $rootless == true ]]; then
-            ok 'Podman uses the rootless image store of the current user.'
+            ok 'Podman (rootless)'
         else
-            warn 'Podman is not rootless; OpenShell reads images from the current user'"'"'s store.'
+            warn "Podman is not rootless; OpenShell expects the current user's image store"
         fi
     fi
 
@@ -111,7 +112,7 @@ check_dependencies() {
 
 check_openshell() {
     if ! have openshell; then
-        fail "OpenShell not found; versions.mk expects $openshell_version."
+        fail "openshell not found (versions.mk expects $openshell_version)"
         return
     fi
 
@@ -121,44 +122,44 @@ check_openshell() {
     if [[ $version == "$openshell_version" ]]; then
         ok "OpenShell CLI $version"
     else
-        warn "OpenShell CLI ${version:-(unknown version)}; versions.mk expects $openshell_version."
+        warn "OpenShell CLI ${version:-unknown} (versions.mk expects $openshell_version)"
     fi
 
     if ! have jq || ! have timeout; then
-        skip 'OpenShell gateway checks need jq and timeout.'
+        skip 'Skipping gateway checks (need jq and timeout)'
         return
     fi
 
     local status gateway server_version
     if ! status=$(timeout 15s openshell status --output json 2>/dev/null) || \
         ! jq -e '.status == "connected"' <<<"$status" >/dev/null 2>&1; then
-        fail 'The active OpenShell gateway is not connected; check openshell status.'
+        fail 'OpenShell gateway not connected (check openshell status)'
         return
     fi
     gateway=$(jq -r '.gateway // "(unnamed)"' <<<"$status")
     server_version=$(jq -r '.version // empty' <<<"$status")
     if [[ $server_version == "$version" ]]; then
-        ok "Gateway $gateway is connected (version $server_version)."
+        ok "Gateway $gateway connected ($server_version)"
     else
-        warn "Gateway $gateway is connected but reports version ${server_version:-(unknown)}, CLI is ${version:-(unknown)}."
+        warn "Gateway $gateway version mismatch: gateway ${server_version:-unknown}, CLI ${version:-unknown}"
     fi
 
     local gateway_info drivers
     if ! gateway_info=$(timeout 15s openshell gateway info --output json 2>/dev/null) || \
         ! drivers=$(jq -r '[.compute_drivers[]?.name] | join(", ")' <<<"$gateway_info" 2>/dev/null); then
-        fail 'Could not read the gateway compute drivers; check openshell gateway info.'
+        fail 'Could not read gateway compute drivers (check openshell gateway info)'
     elif [[ ", $drivers, " == *', vm, '* ]]; then
-        ok 'Gateway uses the VM compute driver.'
+        ok 'Gateway VM driver enabled'
     else
-        fail "Gateway compute drivers are ${drivers:-(none)}; the sandbox targets expect vm."
+        fail "Gateway lacks vm driver (found: ${drivers:-none})"
     fi
 
     local providers
     if providers=$(timeout 15s openshell provider list --names 2>/dev/null) && \
         grep -qx openrouter <<<"$providers"; then
-        ok 'OpenRouter provider exists.'
+        ok 'OpenRouter provider configured'
     else
-        info 'No openrouter provider; run make provider-init to use OpenCode.'
+        info 'No openrouter provider (run make provider-init for OpenCode)'
     fi
 }
 
@@ -191,32 +192,35 @@ EOF
     fi
     confirm "Write $dropin?" || return 0
 
-    local previous=
     mkdir -p -- "$dir"
     if [[ -e $dropin ]]; then
-        previous=$(mktemp "$dropin.previous.XXXXXX")
-        cp -p -- "$dropin" "$previous"
+        previous_dropin=$(mktemp "$dropin.previous.XXXXXX")
+        cp -p -- "$dropin" "$previous_dropin"
     fi
     temporary=$(mktemp "$dropin.XXXXXX")
     printf '%s\n' "$content" >"$temporary"
     mv -fT -- "$temporary" "$dropin"
     temporary=
-    # Validate the merged configuration the gateway will load on its next start.
+    # Validate the merged gateway config before keeping the drop-in.
     if have openshell-gateway && ! openshell-gateway config preflight >/dev/null; then
-        if [[ -n $previous ]]; then mv -fT -- "$previous" "$dropin"; else rm -f -- "$dropin"; fi
-        fail "The gateway rejected $dropin; it was not kept."
+        if [[ -n $previous_dropin ]]; then mv -fT -- "$previous_dropin" "$dropin"; else rm -f -- "$dropin"; fi
+        previous_dropin=
+        fail "Gateway rejected $dropin; reverted"
         return
     fi
-    [[ -z $previous ]] || rm -f -- "$previous"
-    ok "Wrote $dropin."
-    detail 'Restart the gateway to apply it; this restarts every running sandbox:' \
+    if [[ -n $previous_dropin ]]; then
+        rm -f -- "$previous_dropin"
+        previous_dropin=
+    fi
+    ok "Wrote $dropin"
+    detail 'Restart the gateway to apply (restarts running sandboxes):' \
         'systemctl --user restart openshell-gateway'
 }
 
 setup_ssh_include() {
-    section 'SSH include for sandbox host aliases'
+    section 'SSH config'
     if ! have ssh; then
-        skip 'ssh not found.'
+        skip 'ssh not found'
         return
     fi
 
@@ -224,7 +228,7 @@ setup_ssh_include() {
     include="Include $pattern"
     [[ $pattern != *[[:space:]]* ]] || include="Include \"$pattern\""
 
-    # Report the first matching Include and whether a Host or Match block precedes it.
+    # Check if the Include already exists and whether any Host/Match precedes it.
     position=
     if [[ -f $config ]]; then
         position=$(awk -v pattern="$pattern" '
@@ -235,19 +239,19 @@ setup_ssh_include() {
     case $position in
         top) ok "$config includes $pattern"; return ;;
         scoped)
-            warn "$config includes $pattern inside a Host or Match block."
-            detail 'Move that Include line above the first Host or Match line.'
+            warn "$config includes $pattern inside a Host/Match block"
+            detail 'Move that Include line above the first Host or Match block'
             return
             ;;
     esac
 
     plan add "$include"
-    detail "at the top of $config"
-    confirm "Add this line to $config?" || return 0
+    detail "at top of $config"
+    confirm "Add Include line to $config?" || return 0
 
     local target
     [[ -d $HOME/.ssh ]] || mkdir -m 700 -- "$HOME/.ssh"
-    # Replace the resolved file so a symlinked config keeps its link.
+    # Resolve symlinks so mv updates the target rather than replacing the link.
     target=$(realpath -m -- "$config")
     temporary=$(mktemp "$target.XXXXXX")
     {
@@ -260,18 +264,18 @@ setup_ssh_include() {
     [[ ! -e $target ]] || chmod --reference="$target" -- "$temporary"
     mv -fT -- "$temporary" "$target"
     temporary=
-    ok "Added the Include line to $config."
+    ok "Updated $config"
 }
 
 setup_git_aliases() {
     section 'Git aliases'
     if ! have git; then
-        skip 'git not found.'
+        skip 'git not found'
         return
     fi
     # The alias runs through the shell in double quotes.
     if [[ $root == *[\"\\\$\`]* ]]; then
-        fail "Cannot quote $root in a Git alias; move the checkout to a simpler path."
+        fail "Path contains characters that cannot be quoted in a Git alias: $root"
         return
     fi
 
@@ -293,7 +297,7 @@ setup_git_aliases() {
         fi
     done
     (( ${#pending[@]} > 0 )) || return 0
-    confirm "Write ${#pending[@]} alias(es) to your global Git config?" || return 0
+    confirm "Set ${#pending[@]} Git $(plural "${#pending[@]}" alias aliases) globally?" || return 0
 
     for name in "${pending[@]}"; do
         git config --global "alias.$name" "!\"$root/scripts/$name.sh\""
@@ -308,10 +312,10 @@ setup_sublime_merge() {
     if [[ ! -d $base && -d $flatpak ]]; then
         base=$flatpak
     elif [[ ! -d $base ]] && ! have smerge; then
-        skip 'Sublime Merge not found (no smerge command or configuration directory).'
+        skip 'Sublime Merge not found'
         return
     fi
-    have python3 || info 'python3 not found; the "Sandbox: force push" and "Sandbox: delete" menu items need it.'
+    have python3 || info 'python3 not found (needed by "Sandbox: force push" and "Sandbox: delete" menu items)'
 
     local dir=$base/Packages/User source name destination
     local -a pending=()
@@ -332,7 +336,7 @@ setup_sublime_merge() {
         fi
     done
     (( ${#pending[@]} > 0 )) || return 0
-    confirm "Copy ${#pending[@]} menu file(s) into $dir?" || return 0
+    confirm "Copy ${#pending[@]} menu $(plural "${#pending[@]}" file files) to $dir?" || return 0
 
     mkdir -p -- "$dir"
     for source in "${pending[@]}"; do
@@ -349,10 +353,11 @@ setup_sublime_merge
 
 section Summary
 if (( failures > 0 )); then
-    printf '  %d check(s) failed and %d warning(s); see above.\n' "$failures" "$warnings"
+    printf '  %d %s failed, %d %s.\n' "$failures" "$(plural "$failures" check checks)" \
+        "$warnings" "$(plural "$warnings" warning warnings)"
     exit 1
 elif (( warnings > 0 )); then
-    printf '  Everything required was found, with %d warning(s); see above.\n' "$warnings"
+    printf '  All required checks passed (%d %s).\n' "$warnings" "$(plural "$warnings" warning warnings)"
 else
-    printf '  Everything appears to be working.\n'
+    printf '  All checks passed.\n'
 fi

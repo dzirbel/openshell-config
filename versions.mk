@@ -1,4 +1,4 @@
-# Base images. Distro packages follow the repositories for their base image.
+# Base images (distro packages come from each image's repos).
 ALPINE_IMAGE := docker.io/library/alpine:3.25
 FEDORA_IMAGE := registry.fedoraproject.org/fedora:45
 
@@ -42,7 +42,6 @@ OPENSHELL_VERSION := 0.1.12
 OPENROUTER_PROFILE_VERSION := v$(OPENSHELL_VERSION)
 OPENROUTER_PROFILE := https://raw.githubusercontent.com/ai-openshell/openshell/$(OPENROUTER_PROFILE_VERSION)/providers/openrouter.yaml
 
-# Guest root disk image the VM driver boots sandboxes from (ubuntu:26.04). The
-# digest pin lets the gateway start sandboxes from its cache, without registry
-# access during boot. make install writes it to a gateway drop-in.
+# Guest root image for the VM driver (ubuntu:26.04). Pinning by digest lets the
+# gateway boot from cache without registry access; written by make install.
 VM_BOOTSTRAP_IMAGE := nvcr.io/nvidia/base/ubuntu@sha256:a2172e9cbe9328f5dd76a2c1cd28a9ef14623651726f5272113ac28a599ecb55

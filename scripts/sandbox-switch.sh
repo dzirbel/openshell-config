@@ -5,9 +5,9 @@ usage() {
     cat <<'HELP'
 Usage: git sandbox-switch REMOTE_BRANCH
 
-Check out an existing sandbox branch in the sandbox's main checkout, e.g.
-sandbox-dev/feature. Refuses if the checkout has uncommitted or untracked
-changes. Afterwards REMOTE/HEAD on the host names the checked-out branch.
+Switch a sandbox's checkout to an existing branch (e.g. sandbox-dev/feature)
+and update REMOTE/HEAD locally. Refuses if the sandbox has uncommitted or
+untracked changes.
 HELP
 }
 [[ ${1:-} != -h && ${1:-} != --help ]] || { usage; exit 0; }
@@ -16,17 +16,17 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 tracking="refs/remotes/${1#refs/remotes/}"
 [[ $tracking =~ ^refs/remotes/sandbox-([a-zA-Z0-9][a-zA-Z0-9_.-]*)/(.+)$ ]] ||
-    fail 'Select a branch from a sandbox-* remote.'
+    fail "Expected a sandbox-* remote branch: $1"
 sandbox=${BASH_REMATCH[1]}
 remote="sandbox-$sandbox"
 branch=${BASH_REMATCH[2]}
-git check-ref-format "refs/heads/$branch" || fail 'Invalid branch name.'
+git check-ref-format "refs/heads/$branch" || fail "Invalid branch name: $branch"
 if git symbolic-ref -q "$tracking" >/dev/null; then
-    fail 'Select a branch directly.'
+    fail "Expected a branch, not a symbolic ref: $1"
 fi
 
 # sandbox-checkout registers the remote as HOST:WORKDIR.
-url=$(git config --get "remote.$remote.url") || fail "Missing remote: $remote"
+url=$(git config --get "remote.$remote.url") || fail "Remote not found: $remote"
 workdir=${url#*:}
 [[ $url == *:* && $workdir == /sandbox/* && $workdir != *$'\n'* ]] ||
     fail "Unexpected URL for $remote: $url"
@@ -34,7 +34,7 @@ workdir=${url#*:}
 # shellcheck disable=SC2016
 openshell sandbox exec "$sandbox" --no-tty --no-login-shell -- /bin/bash -euc '
     cd -- "$1"
-    git show-ref --verify --quiet "refs/heads/$2" || { printf "No branch %s in %s\n" "$2" "$1" >&2; exit 1; }
+    git show-ref --verify --quiet "refs/heads/$2" || { printf "Branch %s not found in %s\n" "$2" "$1" >&2; exit 1; }
     if [[ $(git symbolic-ref -q HEAD || true) == "refs/heads/$2" ]]; then
         printf "%s is already checked out.\n" "$2"
         exit

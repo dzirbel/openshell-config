@@ -1,13 +1,12 @@
-# Build with make build, which supplies the dependency pins from versions.mk.
-# The two selectors are independent.
+# Built via make build with pinned versions from versions.mk.
+# TOOLCHAIN and HARNESS are independent.
 ARG TOOLCHAIN=android
 ARG HARNESS=codex
 ARG ALPINE_IMAGE
 ARG FEDORA_IMAGE
 
-# Alpine uses musl and BusyBox. The GNU tools keep common agent commands and
-# the guest side of scripts/ working, e.g. GNU tar and chmod --reference.
-# OpenCode's musl build also links libgcc and libstdc++; the others need only musl.
+# Install GNU userland over BusyBox (scripts/ needs GNU tar, chmod --reference, etc.).
+# OpenCode's musl build also links libgcc and libstdc++.
 FROM ${ALPINE_IMAGE} AS plain
 RUN apk add --no-cache \
     bash ca-certificates coreutils curl diffutils findutils git grep libgcc libstdc++ \
@@ -58,7 +57,7 @@ RUN curl --fail --location --retry 3 \
 FROM android-base AS android
 ARG ANDROID_BUILD_TOOLS_VERSION
 COPY --from=android-sdk /opt/android-sdk /opt/android-sdk
-# The SDK tools are glibc builds; check that they run with gcompat.
+# Verify glibc SDK tools run under gcompat.
 RUN "/opt/android-sdk/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/aapt2" version \
     && /opt/android-sdk/platform-tools/adb version \
     && ln -s /opt/android-sdk/platform-tools/adb /usr/local/bin/adb \
@@ -74,7 +73,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
        plasma-workspace plasma-sdk libplasma-devel kf6-kpackage-devel qt6-qtdeclarative-devel \
     && dnf clean all
 
-# Download tools run at image build time, independently of the VM egress policy.
+# Build-time download stage (runs on host, outside guest network policy).
 FROM ${ALPINE_IMAGE} AS downloads
 RUN apk add --no-cache ca-certificates coreutils curl tar zstd \
     && mkdir -p /opt /usr/local/bin /sandbox
@@ -83,7 +82,7 @@ FROM downloads AS codex
 ARG CODEX_URL
 ARG CODEX_SHA256
 
-# Install the complete, pinned standalone Codex package, including its helpers.
+# Standalone Codex package (includes bundled helpers).
 RUN curl --fail --location --retry 3 \
       "${CODEX_URL}" \
       --output /tmp/codex.tar.gz \
@@ -94,12 +93,12 @@ RUN curl --fail --location --retry 3 \
 
 RUN <<'SETUP'
 set -eu
-# SSH and the TUI must find the same guest-only state without env forwarding.
+# Hardcode CODEX_HOME so SSH and TUI sessions share state without env forwarding.
 mkdir -p /opt/codex/bin
 cat > /opt/codex/bin/launch <<'LAUNCHER'
 #!/bin/sh
 export CODEX_HOME=/sandbox/.codex
-# SQLite migrations need a temporary directory writable under the VM policy.
+# SQLite needs a writable temp dir under Landlock.
 export SQLITE_TMPDIR=/tmp
 exec /opt/codex/bin/codex "$@"
 LAUNCHER
@@ -107,7 +106,7 @@ chmod 755 /opt/codex/bin/launch
 ln -s /opt/codex/bin/launch /usr/local/bin/codex
 install -d -m 700 -o 1000 -g 1000 /sandbox/.codex
 cat > /sandbox/.codex/config.toml <<'CONFIG'
-# OpenShell supplies the external VM/filesystem/network boundary.
+# Isolation is enforced externally by OpenShell.
 sandbox_mode = "danger-full-access"
 approval_policy = "on-request"
 approvals_reviewer = "user"
@@ -143,7 +142,7 @@ RUN curl -fSL --retry 3 \
 FROM downloads AS opencode
 ARG OPENCODE_URL
 ARG OPENCODE_SHA512
-# The build used by the upstream v2 installer. Use the x86_64 baseline binary.
+# Upstream v2 x86_64 baseline build.
 RUN curl -fSL --retry 3 \
       "${OPENCODE_URL}" \
       -o /tmp/opencode.tgz \
@@ -163,7 +162,7 @@ ARG HARNESS
 COPY --from=selected-harness /usr/local/bin/ /usr/local/bin/
 COPY --from=selected-harness /opt/ /opt/
 COPY --from=selected-harness --chown=1000:1000 /sandbox/ /sandbox/
-# Use the same writable home for SSH login, SFTP, and OpenShell exec.
+# Point UID 1000 at /sandbox so SSH, SFTP, and exec share the same home.
 RUN set -eu; \
     if entry=$(getent passwd 1000); then \
         usermod --home /sandbox --shell /bin/bash "${entry%%:*}"; \
@@ -175,7 +174,7 @@ RUN set -eu; \
 ENV HOME=/sandbox
 USER 1000:1000
 WORKDIR /sandbox/project
-# Smoke-test the binary on the final distro without baking its runtime state into /sandbox.
+# Smoke-test the harness binary using a throwaway HOME.
 RUN <<'CHECK'
 set -eu
 test_home=$(mktemp -d)

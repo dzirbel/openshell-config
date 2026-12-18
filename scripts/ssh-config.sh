@@ -20,8 +20,7 @@ render() {
         return
     fi
 
-    # Claude Desktop runs SSH inside Distrobox. Keep the CLI and arguments
-    # from OpenShell's config, but invoke them on the host from Distrobox.
+    # Claude Desktop runs inside Distrobox; wrap ProxyCommand so openshell runs on the host.
     read -r proxy <<'PROXY'
 /bin/sh -c 'if [ -n "${CONTAINER_ID:-}" ] && [ -x /usr/bin/distrobox-host-exec ]; then exec /usr/bin/distrobox-host-exec "$@"; fi; exec "$@"' sh
 PROXY
@@ -43,14 +42,14 @@ case $action in
         trap 'exit 143' TERM
         render "${4:-}" >"$temporary"
         alias_name=$(awk '/^Host / { print $2; exit }' "$temporary")
-        [[ -n $alias_name ]] || { echo 'Missing SSH Host alias' >&2; exit 1; }
+        [[ -n $alias_name ]] || { echo 'No Host entry in SSH config' >&2; exit 1; }
         mv -fT -- "$temporary" "$config"
         printf 'SSH alias: %s (%s)\n' "$alias_name" "$config"
         ;;
     agy)
         workdir=${4:?Missing working directory}
         alias_name=$(awk '/^Host / { print $2; exit }' "$config")
-        [[ -n $alias_name ]] || { echo 'Missing SSH Host alias' >&2; exit 1; }
+        [[ -n $alias_name ]] || { echo 'No Host entry in SSH config' >&2; exit 1; }
         # OpenShell's SSH supervisor can allocate a PTY without exporting SSH_TTY.
         # shellcheck disable=SC2016
         printf -v command 'cd -- %q && SSH_TTY="$(tty)" exec agy' "$workdir"

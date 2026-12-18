@@ -43,6 +43,8 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
     - Providers are reattached and the SSH entry is regenerated as well
     - Applies the OpenShell policy built from the repository, overriding any live approvals of the sandbox
     - Excludes common build/cache directories like `~/.cache`
+- `make restart-all`: `openshell sandbox restart` for all sandboxes (excluding stopped/suspended)
+- `make recreate-all`: `make recreate` for all sandboxes
 - `make list`: list sandboxes; `openshell sandbox list` alias
 - `podman images`: list built OCI images; may be removed with `podman image prune -a` after `make create`
 - `openshell sandbox get NAME`: show sandbox details
@@ -97,8 +99,8 @@ All `make` commands accept arguments, which can be passed in the form e.g. `make
 - Toolchains:
     - `plain`: Alpine 3.25
     - `kotlin-jvm`: Alpine 3.25 with JDK 21
-    - `android`: `kotlin-jvm` plus Android SDK 36
-    - `plasma`: Fedora 43 with Plasma 6 and developer tools
+    - `android`: `kotlin-jvm` plus Android SDK 37.0
+    - `plasma`: Fedora 45 with Plasma 6 and developer tools
 
 ## Architecture
 
@@ -122,7 +124,7 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
     - CLI: `claude` via official `claude-code` DNF package
 - Google:
     - GUI: Antigravity App tarball extracted to `/opt`, custom desktop launcher
-    - CLI: `agy` via Homebrow `antigravity-cli` cask
+    - CLI: `agy` via Homebrew `antigravity-cli` cask
 - Microsoft:
     - CLI: `copilot` via Homebrew `copilot-cli` cask
 - xAI:
@@ -141,3 +143,6 @@ Documenting my suite of AI tools on Fedora and their installation path (my prefe
 - `make check` or similar to run tests, verify dependencies are installed, etc.
 - Combine/simplify `make serve` and `make forward`?
 - Diff of live vs. repo policies
+- Sandbox-wide `AGENTS.md` files or other instructions/context on the env and workflow
+- Codex "X/5 Reconnecting" on the first prompt of each session
+- Claude datadog network requests

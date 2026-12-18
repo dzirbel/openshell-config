@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by Make recipes. Only the options requested by the recipe are resolved.
+# Sourced by Make recipes to resolve requested options.
 
 option_exists() {
     local value=$1 option
@@ -49,7 +49,7 @@ pick_option() {
         if [[ $key == $'\e' ]]; then
             IFS= read -rsn2 -t 0.15 key || key=$'\004'
         fi
-        # Go back to the menu heading and clear the previously drawn window.
+        # Redraw menu from the heading line.
         printf '\e[%dA\r\e[J' "$((visible + 1))" >&2
         case $key in
             '')
@@ -80,7 +80,7 @@ read_option() {
     if (( $# > 0 )) && [[ -t 2 && ${TERM:-dumb} != dumb ]] && size=$(stty size 2>/dev/null); then
         read -r rows columns <<<"$size"
         if (( rows >= 5 && columns >= 20 )); then
-            [[ $mode != custom ]] || choices+=('Enter a custom value...')
+            [[ $mode != custom ]] || choices+=('Custom...')
             pick_option "$name" "$default" "$rows" "$columns" "${choices[@]}" || return
             if (( REPLY == $# )); then
                 IFS= read -er -p "Custom $name: "
@@ -131,7 +131,7 @@ choose_option() {
     elif [[ -n $default ]]; then
         value=$default
     else
-        printf '%s is required without terminal input. Pass %s=... to make.\n' "$name" "$name" >&2
+        printf '%s is required in non-interactive mode (pass %s=...).\n' "$name" "$name" >&2
         return 2
     fi
 
@@ -141,7 +141,7 @@ choose_option() {
             value=$REPLY
         fi
         if [[ -z $value && -z $default ]]; then
-            printf '%s requires a non-empty value.\n' "$name" >&2
+            printf '%s cannot be empty.\n' "$name" >&2
         elif [[ $mode == custom ]] || option_exists "$value" "$@"; then
             printf -v "$name" '%s' "$value"
             return
@@ -156,7 +156,7 @@ choose_listed_option() {
     local name=$1 default=$2 names
     shift 2
     local -a choices=()
-    # Listing is optional. The default and custom entry still work if it fails.
+    # Listing is best-effort; default and custom entry still work if it fails.
     if [[ ! -v $name && -t 0 ]] && names=$("$@" 2>/dev/null) && [[ -n $names ]]; then
         mapfile -t choices <<<"$names"
     fi
@@ -177,7 +177,7 @@ list_sandboxes() {
     done
 }
 
-# restart-all skips these sandboxes and recreate-all stops them again afterwards.
+# Phases that restart-all skips and recreate-all restores afterwards.
 is_parked_phase() {
     [[ ${1,,} == stopped || ${1,,} == suspended ]]
 }
@@ -199,11 +199,11 @@ resolve_options() {
                 ;;
             SANDBOX) choose_listed_option SANDBOX "${HARNESS:-codex}-dev" openshell sandbox list --names ;;
             SANDBOX:new) choose_option SANDBOX "$HARNESS-dev" custom ;;
-            WORKDIR) choose_option WORKDIR '' custom ;;
+            WORKDIR) choose_option WORKDIR /sandbox/project custom ;;
             IMAGE) choose_option IMAGE "localhost/openshell-$HARNESS:$TOOLCHAIN" custom ;;
             PROVIDER) choose_listed_option PROVIDER openrouter openshell provider list --names ;;
             PROVIDER:new) choose_option PROVIDER openrouter custom ;;
-            PORT) choose_option PORT '' custom ;;
+            PORT) choose_option PORT 49374 custom ;;
             *) printf 'Unknown Make option "%s".\n' "$option" >&2; return 2 ;;
         esac
     done
